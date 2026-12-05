@@ -41,10 +41,10 @@ const slants = ['up-right', 'up-left', 'up-right'] as const;
     <meta property="og:image:alt" content="tristan itoh: Student. Maker. Engineer-in-progress. Software, Hardware, Game Dev." />
     {Astro.site && <meta property="og:url" content={new URL('/', Astro.site).href} />}
     <meta name="twitter:card" content="summary_large_image" />
-    <!-- ?v= forces browsers to drop a cached old icon; bump it if the icon changes again. -->
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
-    <link rel="icon" href="/favicon.ico?v=2" sizes="48x48" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    <!-- ?v= forces browsers to drop a cached old icon; bump it whenever the icon changes. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5" />
+    <link rel="icon" href="/favicon.ico?v=5" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=5" />
     <meta name="theme-color" content="#17151c" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -86,7 +86,17 @@ const slants = ['up-right', 'up-left', 'up-right'] as const;
       <section class="panel hero" data-world="intro" aria-labelledby="hero-name">
         <div class="hero__inner">
           <div>
-            <KineticText as="h1" id="hero-name" className="hero__name" text={about.name.toLowerCase()} />
+            <div class="hero__title">
+              <!-- Logo letters only (same shapes as public/favicon.svg, without the tile or color bars). -->
+              <svg class="hero__logo" viewBox="10 6 37 43" aria-hidden="true">
+                <g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 10V40a5 5 0 0 0 5 5h10a5 5 0 0 0 5-5v-9" />
+                  <path d="M14 20h16" />
+                </g>
+                <circle cx="42" cy="20" r="4.5" fill="currentColor" />
+              </svg>
+              <KineticText as="h1" id="hero-name" className="hero__name" text={about.name.toLowerCase()} />
+            </div>
             <div class="tricolor" aria-hidden="true"><span></span><span></span><span></span></div>
             <p class="hero__tagline">
               {

@@ -453,8 +453,22 @@ a.btn--outline:hover {
   gap: 3rem;
   align-items: center;
 }
-.hero__name {
+/* Logo + name on one line; the logo is sized in ems so it scales with the name. */
+.hero__title {
+  display: flex;
+  align-items: center;
+  gap: 0.22em;
   font-size: clamp(2.6rem, 7vw, 5.6rem);
+}
+.hero__logo {
+  flex: none;
+  height: 0.78em;
+  width: auto;
+  aspect-ratio: 37 / 43;
+  color: var(--ink);
+}
+.hero__name {
+  font-size: 1em;
   letter-spacing: -0.02em;
   white-space: nowrap;
   flex-wrap: nowrap;
