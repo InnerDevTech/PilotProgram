@@ -1,0 +1,37 @@
+---
+import { projects, stacks, type World } from '../data/projects';
+import ProjectCard from './ProjectCard.astro';
+import { KineticText } from './ui/kinetic-text';
+import { TechOrbit } from './TechOrbit';
+
+interface Props {
+  world: World;
+  name: string;
+  tagline: string;
+  /** Which way the curved top edge leans. */
+  slant: 'up-right' | 'up-left';
+}
+
+const { world, name, tagline, slant } = Astro.props;
+const worldProjects = projects.filter((p) => p.world === world);
+---
+
+<section
+  id={world}
+  class:list={['panel', 'world', `panel--${slant}`]}
+  data-world={world}
+  data-skin={world}
+  aria-labelledby={`${world}-title`}
+>
+  <header class="world__header" data-reveal>
+    <div class="world__heading">
+      <KineticText as="h2" id={`${world}-title`} className="world__title" text={name} />
+      <p class="world__tagline">{tagline}</p>
+    </div>
+    <TechOrbit world={world} items={stacks[world]} label={name} />
+  </header>
+
+  <div class="world__grid">
+    {worldProjects.map((project) => <ProjectCard project={project} />)}
+  </div>
+</section>

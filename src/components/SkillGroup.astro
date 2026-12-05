@@ -1,0 +1,18 @@
+---
+import type { World } from '../data/projects';
+
+interface Props {
+  world: World;
+  name: string;
+  items: string[];
+}
+
+const { world, name, items } = Astro.props;
+---
+
+<div class="skill-group" data-skin={world} data-reveal>
+  <h3 class="skill-group__title">{name}</h3>
+  <ul class="tags">
+    {items.map((item) => <li class="tag">{item}</li>)}
+  </ul>
+</div>

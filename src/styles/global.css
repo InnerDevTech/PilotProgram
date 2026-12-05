@@ -1,0 +1,1022 @@
+@import "tailwindcss";
+
+/* Magic UI Orbiting Circles: animation utility + keyframes. */
+@theme inline {
+  --animate-orbit: orbit calc(var(--duration) * 1s) linear infinite;
+}
+@keyframes orbit {
+  0% {
+    transform: rotate(calc(var(--angle) * 1deg)) translateY(calc(var(--radius) * 1px))
+      rotate(calc(var(--angle) * -1deg));
+  }
+  100% {
+    transform: rotate(calc(var(--angle) * 1deg + 360deg)) translateY(calc(var(--radius) * 1px))
+      rotate(calc((var(--angle) * -1deg) - 360deg));
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   Design system
+   One shared, simple look (rounded cards, soft shadows, rounded type).
+   Each section only swaps its "skin": color, background pattern and
+   heading font.
+   ───────────────────────────────────────────────────────────────── */
+
+:root {
+  --ink: #17151c;
+  --paper: #ffffff;
+  --cream: #fff6e8;
+  --night: #19121a;
+
+  --blue: #2b6cff;
+  --red: #ff3b3b;
+  --yellow: #ffd21f;
+
+  --font-body: 'Nunito', system-ui, sans-serif;
+  --font-display: 'Fredoka', 'Nunito', system-ui, sans-serif;
+  --font-software: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --font-hardware: 'Archivo', 'Arial Black', sans-serif;
+  --font-gamedev: 'Pixelify Sans', 'Courier New', monospace;
+
+  --radius: 22px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 14px 36px -14px rgb(0 0 0 / 0.3);
+  --shadow-hover: 0 2px 4px rgb(0 0 0 / 0.06), 0 24px 48px -16px rgb(0 0 0 / 0.38);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Defaults (intro skin); overridden per section below. */
+  --c: var(--ink);
+  --c-deep: var(--ink); /* readable version of the color, for text on white */
+  --on-c: #fff;
+  --font-head: var(--font-display);
+  --bg: var(--cream);
+  --pattern: radial-gradient(rgb(23 21 28 / 0.09) 2px, transparent 2.6px);
+  --pattern-size: 30px 30px;
+}
+
+/* ── Skins ────────────────────────────────────────────────────────── */
+/* Software: dark theme with a red accent. */
+[data-skin='software'] {
+  --c: var(--red);
+  --c-deep: #d01f1f;
+  --on-c: #fff;
+  --font-head: var(--font-software);
+  --bg: var(--night);
+  --pattern: radial-gradient(rgb(255 59 59 / 0.3) 2px, transparent 2.6px);
+  --pattern-size: 30px 30px;
+}
+/* Hardware: blue, like a blueprint. */
+[data-skin='hardware'] {
+  --c: var(--blue);
+  --c-deep: #1d4fd6;
+  --on-c: #fff;
+  --font-head: var(--font-hardware);
+  --bg: var(--blue);
+  --pattern:
+    linear-gradient(rgb(255 255 255 / 0.28) 2px, transparent 2px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.28) 2px, transparent 2px),
+    linear-gradient(rgb(255 255 255 / 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.12) 1px, transparent 1px);
+  --pattern-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+}
+/* Game dev: yellow with a pixel checkerboard. */
+[data-skin='gamedev'] {
+  --c: var(--yellow);
+  --c-deep: #7a5c00;
+  --on-c: var(--ink);
+  --font-head: var(--font-gamedev);
+  --bg: var(--yellow);
+  --pattern: conic-gradient(
+    rgb(23 21 28 / 0.07) 25%,
+    transparent 0 50%,
+    rgb(23 21 28 / 0.07) 0 75%,
+    transparent 0
+  );
+  --pattern-size: 40px 40px;
+}
+/* Ending: dark. */
+.end {
+  --bg: var(--ink);
+  --pattern: radial-gradient(rgb(255 255 255 / 0.07) 2px, transparent 2.6px);
+  --pattern-size: 30px 30px;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 1.075rem;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--ink);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.05;
+  font-family: var(--font-head);
+}
+/* Tailwind's reset makes headings normal weight. Restore bold, except on Kinetic
+   Text headings, which animate their own weight (light at rest, heavy on hover). */
+h1:not(.kinetic),
+h2:not(.kinetic),
+h3:not(.kinetic),
+h4 {
+  font-weight: 700;
+}
+
+a {
+  color: inherit;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--c);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 100;
+  padding: 0.6rem 1rem;
+  background: var(--paper);
+  border-radius: 999px;
+}
+.skip-link:focus {
+  top: 1rem;
+}
+
+/* Smooth scrolling is handled by Lenis (src/scripts/worlds.ts). */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+/* ── Custom scrollbar: thumb takes the color of the current section ─ */
+html {
+  --sb-thumb: var(--ink);
+  --sb-track: var(--cream);
+}
+html[data-active='software'] {
+  --sb-thumb: var(--red);
+  --sb-track: var(--night);
+}
+html[data-active='hardware'] {
+  --sb-thumb: var(--paper);
+  --sb-track: #dfe9ff;
+}
+html[data-active='gamedev'] {
+  --sb-thumb: var(--ink);
+  --sb-track: #fff3c2;
+}
+html[data-active='end'] {
+  --sb-thumb: #c9c6d3;
+  --sb-track: var(--ink);
+}
+/* The native scrollbar is hidden; .scrollbar is drawn on top of the page so only
+   the bar itself shows (driven by src/scripts/worlds.ts). */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  z-index: 60;
+}
+.scrollbar__thumb {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  width: 6px;
+  min-height: 48px;
+  border-radius: 999px;
+  background: var(--sb-thumb);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
+  opacity: 0.85;
+  transition:
+    width 0.2s var(--ease),
+    opacity 0.2s,
+    background 0.4s;
+}
+.scrollbar:hover .scrollbar__thumb,
+.scrollbar.is-dragging .scrollbar__thumb {
+  width: 9px;
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .scrollbar {
+    display: none;
+  }
+}
+
+/* Magic UI Smooth Cursor replaces the native cursor on mouse/trackpad devices. */
+html.smooth-cursor,
+html.smooth-cursor * {
+  cursor: none !important;
+}
+
+/* ── Panels: each section paints its own color and pattern ──────────
+   Every panel after the first grows a "lip" that overlaps the bottom of
+   the panel above it. The lip's top edge is a soft S-curve (a smoothed
+   diagonal), so both colors share the screen with a clear but gentle
+   boundary. Patterns are fixed to the viewport so they line up across it. */
+.panel {
+  --cut: clamp(48px, 7vw, 120px);
+  position: relative;
+  background-color: var(--bg);
+  background-image: var(--pattern);
+  background-size: var(--pattern-size);
+  background-attachment: fixed;
+}
+
+.panel + .panel::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - 1px); /* 1px overlap hides the subpixel seam */
+  height: calc(var(--cut) + 1px);
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image: var(--pattern);
+  background-size: var(--pattern-size);
+  background-attachment: fixed;
+  -webkit-mask: var(--edge) 0 0 / 100% 100% no-repeat;
+  mask: var(--edge) 0 0 / 100% 100% no-repeat;
+}
+
+/* Low on the left, rising to the right. */
+.panel--up-right {
+  --edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 100C35 100 65 0 100 0V100Z'/%3E%3C/svg%3E");
+}
+/* High on the left, falling to the right. */
+.panel--up-left {
+  --edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0C35 0 65 100 100 100H0Z'/%3E%3C/svg%3E");
+}
+
+/* ── Shared pieces ────────────────────────────────────────────────── */
+.pill {
+  display: inline-block;
+  padding: 0.35rem 0.95rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--c);
+  color: var(--on-c);
+}
+
+.tricolor {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 1.1rem;
+}
+.tricolor span {
+  width: 3.2rem;
+  height: 0.5rem;
+  border-radius: 999px;
+}
+.tricolor span:nth-child(1) {
+  background: var(--red);
+}
+.tricolor span:nth-child(2) {
+  background: var(--blue);
+}
+.tricolor span:nth-child(3) {
+  background: var(--yellow);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.tag {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  border-radius: 999px;
+  color: var(--c-deep);
+  background: color-mix(in srgb, var(--c) 14%, white);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1.15rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-decoration: none;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  transition:
+    transform 0.25s var(--ease),
+    filter 0.25s,
+    background 0.25s;
+}
+.btn--solid {
+  background: var(--c);
+  color: var(--on-c);
+}
+.btn--outline {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+a.btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+a.btn--outline:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.btn--soon {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn--soon small {
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.btn__icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+}
+
+/* ── Nav: which section you're in ─────────────────────────────────── */
+.world-nav {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 50;
+  padding: 0.3rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 24px -10px rgb(0 0 0 / 0.35);
+}
+.world-nav ul {
+  display: flex;
+  gap: 0.2rem;
+}
+.world-nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.9rem;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--ink);
+  border-radius: 999px;
+  transition:
+    background 0.3s var(--ease),
+    color 0.3s var(--ease);
+}
+.world-nav a::before {
+  content: '';
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--c);
+  transition: background 0.3s;
+}
+.world-nav a:hover {
+  background: rgb(0 0 0 / 0.06);
+}
+.world-nav a[aria-current='true'] {
+  background: var(--c);
+  color: var(--on-c);
+}
+.world-nav a[aria-current='true']::before {
+  background: var(--on-c);
+}
+
+/* ── Hero ─────────────────────────────────────────────────────────── */
+.hero {
+  min-height: 100vh;
+  display: grid;
+  align-items: center;
+  padding: 6rem 1.5rem 9rem;
+}
+.hero__inner {
+  width: min(1100px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 3rem;
+  align-items: center;
+}
+.hero__name {
+  font-size: clamp(2.6rem, 7vw, 5.6rem);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+.hero__tagline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 2rem 0 1.4rem;
+}
+.hero__tagline .pill {
+  font-size: clamp(1rem, 2vw, 1.2rem);
+}
+.hero__bio {
+  max-width: 34rem;
+  font-size: 1.2rem;
+  margin: 0;
+}
+.hero__photo {
+  margin: 0;
+}
+.hero__photo img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: 28px;
+  box-shadow: var(--shadow);
+}
+.hero__scroll {
+  margin-top: 2.5rem;
+  font-weight: 700;
+  opacity: 0.7;
+  animation: bob 1.8s ease-in-out infinite;
+}
+@keyframes bob {
+  50% {
+    translate: 0 6px;
+  }
+}
+
+/* ── Project sections ─────────────────────────────────────────────── */
+.world {
+  min-height: 100vh;
+  padding: 6rem 1.5rem 10rem;
+}
+.world__header {
+  width: min(1100px, 100%);
+  margin: 0 auto 3rem;
+  color: var(--on-c);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2rem;
+}
+
+/* Kinetic Text line locking (see src/scripts/worlds.ts): each measured line is a
+   full-width row that never wraps, even while hovered letters widen it. */
+.kinetic__line {
+  display: flex;
+  flex-wrap: nowrap;
+  flex-basis: 100%;
+}
+
+/* Tech stack orbit (Magic UI Orbiting Circles) */
+.orbit {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.orbit circle {
+  stroke: color-mix(in srgb, var(--on-c) 28%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 6;
+}
+.orbit__center {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--c);
+  color: var(--on-c);
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.5);
+}
+[data-skin='hardware'] .orbit__center {
+  background: var(--paper);
+  color: var(--blue);
+}
+.orbit__center svg {
+  width: 30px;
+  height: 30px;
+}
+.orbit-icon {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.45);
+}
+.orbit-icon svg {
+  width: 52%;
+  height: 52%;
+}
+.orbit-icon__text {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: inherit;
+}
+.orbit-icon__text--small {
+  font-size: 0.56rem;
+  letter-spacing: -0.01em;
+}
+.world__title {
+  font-size: clamp(2.6rem, 8vw, 5.5rem);
+}
+.world__tagline {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0.9rem 0 0;
+  opacity: 0.9;
+}
+
+/* Software heading reads like a terminal prompt. */
+[data-skin='software'] .world__title {
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+/* Archivo, stretched wide, keeps the chunky blueprint feel. */
+[data-skin='hardware'] .world__title,
+[data-skin='hardware'] .card__title {
+  font-stretch: 125%;
+}
+
+[data-skin='software'] .world__title::before {
+  content: '>';
+  margin-right: 0.3em;
+  color: var(--red);
+}
+[data-skin='software'] .world__title::after {
+  content: '_';
+  color: var(--red);
+  animation: blink 1s steps(1) infinite;
+}
+[data-skin='software'] .world__tagline {
+  font-family: var(--font-software);
+  font-weight: 500;
+  font-size: 1.05rem;
+  opacity: 0.75;
+}
+[data-skin='software'] .world__tagline::before {
+  content: '// ';
+  color: var(--red);
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.world__grid {
+  width: min(1100px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: start;
+  gap: 2rem;
+}
+
+/* ── Project cards ────────────────────────────────────────────────── */
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition:
+    opacity 0.7s var(--ease),
+    translate 0.7s var(--ease),
+    transform 0.35s var(--ease),
+    box-shadow 0.35s var(--ease);
+}
+.js .card {
+  cursor: pointer;
+}
+.card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-hover);
+}
+
+/* The first project in each section is featured: full width, side by side. */
+.card:first-child {
+  grid-column: 1 / -1;
+}
+@media (min-width: 860px) {
+  .card:first-child {
+    flex-direction: row;
+  }
+  .card:first-child .card__media {
+    flex: 1 1 50%;
+  }
+  .card:first-child .card__body {
+    flex: 1 1 50%;
+  }
+  .card:first-child .card__media img {
+    height: 100%;
+  }
+}
+
+.card__media {
+  position: relative;
+  background: color-mix(in srgb, var(--c) 18%, white);
+}
+.card__media img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+/* Show the whole image (wide screenshots, small square art), letterboxed. */
+.card__media--contain img {
+  object-fit: contain;
+}
+.card__badges {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.badge {
+  padding: 0.3rem 0.8rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.85rem;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: var(--ink);
+  box-shadow: 0 4px 14px -4px rgb(0 0 0 / 0.35);
+}
+
+.card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.6rem 1.6rem 1.4rem;
+}
+.card__date {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-deep);
+}
+.card__title {
+  font-size: clamp(1.6rem, 3.2vw, 2.2rem);
+  /* Project titles rest bold (Kinetic Text default is thin) and get bolder on hover. */
+  --k-base: 700;
+  --k-far: 750;
+  --k-near: 800;
+  --k-hot: 900;
+}
+.card__summary {
+  margin: 0;
+}
+
+/* Expandable details: animates its height with the 0fr → 1fr grid trick. */
+.card__more {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.45s var(--ease);
+}
+.js .card__more {
+  grid-template-rows: 0fr;
+}
+.js .card.is-open .card__more {
+  grid-template-rows: 1fr;
+}
+.card__more-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.card__more-inner > :first-child {
+  margin-top: 0.5rem;
+}
+.card__role {
+  display: inline-block;
+  margin: 0 0 0.9rem;
+  padding: 0.2rem 0.75rem;
+  font-weight: 700;
+  font-size: 0.9rem;
+  border-radius: 8px;
+  background: #f1eff4;
+}
+.card__more-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+.card__highlights {
+  display: grid;
+  gap: 0.4rem;
+  padding-bottom: 0.25rem;
+}
+.card__highlights li {
+  position: relative;
+  padding-left: 1.2rem;
+}
+.card__highlights li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+.card__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.card__toggle {
+  display: none;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.2rem;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: var(--c-deep);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.js .card__toggle {
+  display: inline-flex;
+}
+.card__toggle svg {
+  width: 1.1em;
+  height: 1.1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: rotate 0.35s var(--ease);
+}
+.card.is-open .card__toggle svg {
+  rotate: 180deg;
+}
+/* "Coming soon" card: small, quiet, no image or links. */
+.card.card--soon {
+  flex-direction: row;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.5rem 1.75rem;
+  cursor: default;
+  background: color-mix(in srgb, var(--paper) 14%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--on-c) 45%, transparent);
+  box-shadow: none;
+  color: var(--on-c);
+}
+.card.card--soon:hover {
+  transform: none;
+  box-shadow: none;
+}
+@media (min-width: 860px) {
+  .card.card--soon:first-child {
+    flex-direction: row;
+  }
+}
+.card--soon .card__date {
+  color: inherit;
+  opacity: 0.75;
+}
+.card--soon .card__summary {
+  opacity: 0.85;
+}
+.card--soon__icon {
+  flex: none;
+  width: 3.25rem;
+  height: 3.25rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--c);
+  color: var(--on-c);
+}
+[data-skin='hardware'] .card--soon__icon {
+  background: var(--paper);
+  color: var(--blue);
+}
+.card--soon__icon svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+/* ── Ending: skills, résumé, contact ──────────────────────────────── */
+.end {
+  min-height: 100vh;
+  padding: 6rem 1.5rem 4rem;
+  color: var(--paper);
+}
+.end__inner {
+  width: min(1100px, 100%);
+  margin: 0 auto;
+}
+.end__title {
+  font-size: clamp(2.6rem, 8vw, 5.5rem);
+}
+.end__lead {
+  font-size: 1.2rem;
+  max-width: 36rem;
+  margin: 1.5rem 0 3rem;
+  opacity: 0.85;
+}
+.end h2.end__sub {
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  margin: 0 0 1.25rem;
+}
+.skills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 1.25rem;
+  margin-bottom: 4rem;
+}
+.skill-group {
+  padding: 1.3rem 1.4rem;
+  border-radius: var(--radius);
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.1);
+}
+.skill-group__title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.15rem;
+  margin-bottom: 1rem;
+}
+.skill-group__title::before {
+  content: '';
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--c);
+}
+.skill-group .tag {
+  color: var(--on-c);
+  background: var(--c);
+}
+.end__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 4rem;
+}
+.end__actions .btn {
+  font-size: 1.05rem;
+}
+.end__actions > .btn--solid {
+  --c: var(--yellow);
+  --on-c: var(--ink);
+}
+.contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.end__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 2rem;
+  border-top: 1px solid rgb(255 255 255 / 0.15);
+  font-size: 0.95rem;
+  opacity: 0.8;
+}
+.end__footer a {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* ── Scroll reveal (only when JS is on) ───────────────────────────── */
+.js [data-reveal]:not(.is-visible) {
+  opacity: 0;
+  translate: 0 32px;
+}
+.js .world__header[data-reveal],
+.js .end [data-reveal] {
+  transition:
+    opacity 0.7s var(--ease),
+    translate 0.7s var(--ease);
+}
+
+/* ── Small screens ────────────────────────────────────────────────── */
+@media (max-width: 860px) {
+  .hero__inner {
+    grid-template-columns: 1fr;
+  }
+  .hero__photo {
+    max-width: 220px;
+    order: -1;
+  }
+  .world__header {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .world__heading {
+    justify-self: stretch;
+  }
+  .world-nav {
+    top: auto;
+    bottom: 0.9rem;
+  }
+  .world-nav a {
+    font-size: 0.8rem;
+    padding: 0.35rem 0.7rem;
+  }
+  .end {
+    padding-bottom: 6rem; /* room for the bottom nav */
+  }
+}
+
+/* ── Reduced motion ───────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-orbit),
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  .animate-orbit {
+    animation-play-state: paused !important;
+  }
+  .js [data-reveal]:not(.is-visible) {
+    translate: none;
+  }
+}

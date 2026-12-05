@@ -1,0 +1,85 @@
+---
+import type { Project } from '../data/projects';
+import LinkButton from './LinkButton.astro';
+import { KineticText } from './ui/kinetic-text';
+
+interface Props {
+  project: Project;
+}
+
+const { project } = Astro.props;
+const id = `${project.world}-${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+const fit = project.image.fit ?? 'cover';
+---
+
+{
+  project.comingSoon ? (
+    <article class="card card--soon" data-reveal>
+      <div class="card--soon__icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.8-.6-.6-2.8z" />
+        </svg>
+      </div>
+      <div>
+        {project.date && <p class="card__date">{project.date}</p>}
+        <KineticText as="h3" className="card__title" text={project.title} />
+        <p class="card__summary">{project.summary}</p>
+      </div>
+    </article>
+  ) : (
+    <article class="card" data-card data-reveal>
+      <div
+        class:list={['card__media', `card__media--${fit}`]}
+        style={project.image.bg ? `background: ${project.image.bg}` : undefined}
+      >
+        <img src={project.image.src} alt={project.image.alt} loading="lazy" />
+        {project.badges && (
+          <ul class="card__badges">
+            {project.badges.map((badge) => (
+              <li class="badge">{badge}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div class="card__body">
+        {project.date && <p class="card__date">{project.date}</p>}
+        <KineticText as="h3" className="card__title" text={project.title} />
+        <p class="card__summary">{project.summary}</p>
+
+        <ul class="tags" aria-label="Tech stack">
+          {project.tags.map((tag) => (
+            <li class="tag">{tag}</li>
+          ))}
+        </ul>
+
+        <!-- Expandable details. Open by default; JS collapses it and wires up the toggle. -->
+        <div class="card__more" id={`${id}-more`}>
+          <div class="card__more-inner">
+            {project.role && <p class="card__role">{project.role}</p>}
+            <h4 class="card__more-title">Highlights</h4>
+            <ul class="card__highlights">
+              {project.highlights.map((h) => (
+                <li>{h}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        <div class="card__footer">
+          <div class="card__links">
+            {project.links.map((link) => (
+              <LinkButton link={link} />
+            ))}
+          </div>
+          <button class="card__toggle" type="button" aria-expanded="false" aria-controls={`${id}-more`}>
+            <span class="card__toggle-label">More details</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}

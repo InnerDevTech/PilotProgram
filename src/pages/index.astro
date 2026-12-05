@@ -1,0 +1,146 @@
+---
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import '../styles/global.css';
+import WorldSection from '../components/WorldSection.astro';
+import SkillGroup from '../components/SkillGroup.astro';
+import ContactLinks from '../components/ContactLinks.astro';
+import LinkButton from '../components/LinkButton.astro';
+import Cursor from '../components/Cursor';
+import { KineticText } from '../components/ui/kinetic-text';
+import { about, skills, worlds } from '../data/projects';
+
+const year = new Date().getFullYear();
+// The résumé button only turns on once the PDF actually exists in public/.
+// Link preview (Open Graph). Apps like iMessage and LinkedIn need full URLs, which
+// come from `site` in astro.config.mjs. Set it once the site has its real address.
+const pageTitle = `${about.name} · Maker & Builder`;
+const pageDescription = `${about.tagline.join(' ')} ${about.bio}`;
+const ogImage = Astro.site ? new URL('/og-image.jpg', Astro.site).href : '/og-image.jpg';
+const resumeHref = existsSync(join(process.cwd(), 'public', about.resume)) ? encodeURI(about.resume) : null;
+const taglineSkins = ['software', 'hardware', 'gamedev'];
+// Slanted edges alternate direction down the page.
+const slants = ['up-right', 'up-left', 'up-right'] as const;
+---
+
+<html lang="en" data-active="intro">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+
+    <!-- Link preview card (iMessage, LinkedIn, Discord, Slack, X...) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="tristan itoh: Student. Maker. Engineer-in-progress. Software, Hardware, Game Dev." />
+    {Astro.site && <meta property="og:url" content={new URL('/', Astro.site).href} />}
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#17151c" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Fredoka:wght@300..700&family=JetBrains+Mono:wght@100..800&family=Nunito:wght@400;600;700;800&family=Pixelify+Sans:wght@400..700&display=swap"
+    />
+
+    <!-- Mark that JS is on, so reveal animations only hide content when they can show it again. -->
+    <script is:inline>document.documentElement.classList.add('js');</script>
+  </head>
+
+  <body>
+    <a class="skip-link" href="#software">Skip to projects</a>
+
+    <!-- Magic UI Smooth Cursor (desktop pointers only). -->
+    <Cursor client:only="react" />
+
+    <!-- Custom overlay scrollbar: just the bar, floating over the page. -->
+    <div class="scrollbar" aria-hidden="true"><div class="scrollbar__thumb"></div></div>
+
+    <nav class="world-nav" aria-label="Sections">
+      <ul>
+        {
+          worlds.map((w) => (
+            <li>
+              <a href={`#${w.id}`} data-skin={w.id} aria-current="false">
+                {w.navName}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    <main>
+      <!-- ── Intro ─────────────────────────────────────────────── -->
+      <section class="panel hero" data-world="intro" aria-labelledby="hero-name">
+        <div class="hero__inner">
+          <div>
+            <KineticText as="h1" id="hero-name" className="hero__name" text={about.name.toLowerCase()} />
+            <div class="tricolor" aria-hidden="true"><span></span><span></span><span></span></div>
+            <p class="hero__tagline">
+              {
+                about.tagline.map((word, i) => (
+                  <span class="pill" data-skin={taglineSkins[i]}>
+                    {word}
+                  </span>
+                ))
+              }
+            </p>
+            <p class="hero__bio">{about.bio}</p>
+            <p class="hero__scroll" aria-hidden="true">↓ Scroll to see what I've built</p>
+          </div>
+
+          <figure class="hero__photo">
+            <img src={about.photo.src} alt={about.photo.alt} width="800" height="1000" />
+          </figure>
+        </div>
+      </section>
+
+      <!-- ── Software / Hardware / Game Dev ────────────────────── -->
+      {worlds.map((w, i) => <WorldSection world={w.id} name={w.name} tagline={w.tagline} slant={slants[i]} />)}
+
+      <!-- ── Ending: skills, résumé, contact ───────────────────── -->
+      <section id="contact" class="panel panel--up-left end" data-world="end" aria-labelledby="end-title">
+        <div class="end__inner">
+          <div data-reveal>
+            <KineticText as="h2" id="end-title" className="end__title" text="thanks for scrolling." />
+          </div>
+          <div class="tricolor" aria-hidden="true"><span></span><span></span><span></span></div>
+          <p class="end__lead" data-reveal>
+            Software, hardware and games: one maker. Want to build something together, or see more? Reach out.
+          </p>
+
+          <KineticText as="h2" className="end__sub" text="skills" />
+          <div class="skills">
+            {worlds.map((w) => <SkillGroup world={w.id} name={w.name} items={skills[w.id]} />)}
+          </div>
+
+          <KineticText as="h2" className="end__sub" text="résumé & contact" />
+          <div class="end__actions">
+            <LinkButton link={{ label: 'View résumé', href: resumeHref }} />
+            <ContactLinks />
+          </div>
+
+          <footer class="end__footer">
+            <span>© {year} {about.name}</span>
+            <a href="#">Back to top ↑</a>
+          </footer>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      import '../scripts/worlds.ts';
+    </script>
+  </body>
+</html>

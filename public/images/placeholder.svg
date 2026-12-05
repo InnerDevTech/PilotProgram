@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <pattern id="stripes" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="24" height="24" fill="#f3ecdf"/>
+      <rect width="12" height="24" fill="#e9e0cf"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="500" fill="url(#stripes)"/>
+  <rect x="250" y="210" width="300" height="80" rx="12" fill="#14110f"/>
+  <text x="400" y="262" text-anchor="middle" font-family="monospace" font-size="30" font-weight="700" fill="#fff">PLACEHOLDER</text>
+</svg>

@@ -1,0 +1,29 @@
+---
+import type { ProjectLink } from '../data/projects';
+
+interface Props {
+  link: ProjectLink;
+  variant?: 'solid' | 'outline';
+}
+
+const { link, variant = 'solid' } = Astro.props;
+const external = link.href?.startsWith('http') || link.href?.endsWith('.pdf');
+---
+
+{
+  link.href ? (
+    <a
+      class:list={['btn', `btn--${variant}`]}
+      href={link.href}
+      {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+    >
+      {link.label}
+      <span aria-hidden="true">↗</span>
+    </a>
+  ) : (
+    <span class:list={['btn', `btn--${variant}`, 'btn--soon']} aria-disabled="true">
+      {link.label}
+      <small>soon</small>
+    </span>
+  )
+}

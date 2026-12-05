@@ -1,0 +1,29 @@
+---
+import { contacts } from '../data/projects';
+import Icon from './Icon.astro';
+---
+
+<ul class="contact-links">
+  {
+    contacts.map((link) => (
+      <li>
+        {link.href ? (
+          <a
+            class="btn btn--outline"
+            href={link.href}
+            {...(link.href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+          >
+            <Icon name={link.icon} class="btn__icon" />
+            {link.label}
+          </a>
+        ) : (
+          <span class="btn btn--outline btn--soon" aria-disabled="true">
+            <Icon name={link.icon} class="btn__icon" />
+            {link.label}
+            <small>soon</small>
+          </span>
+        )}
+      </li>
+    ))
+  }
+</ul>
