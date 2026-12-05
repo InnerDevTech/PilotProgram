@@ -41,9 +41,10 @@ const slants = ['up-right', 'up-left', 'up-right'] as const;
     <meta property="og:image:alt" content="tristan itoh: Student. Maker. Engineer-in-progress. Software, Hardware, Game Dev." />
     {Astro.site && <meta property="og:url" content={new URL('/', Astro.site).href} />}
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- ?v= forces browsers to drop a cached old icon; bump it if the icon changes again. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <link rel="icon" href="/favicon.ico?v=2" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <meta name="theme-color" content="#17151c" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />

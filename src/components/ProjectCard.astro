@@ -20,7 +20,7 @@ const fit = project.image.fit ?? 'cover';
           <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.8-.6-.6-2.8z" />
         </svg>
       </div>
-      <div>
+      <div class="card--soon__text">
         {project.date && <p class="card__date">{project.date}</p>}
         <KineticText as="h3" className="card__title" text={project.title} />
         <p class="card__summary">{project.summary}</p>
