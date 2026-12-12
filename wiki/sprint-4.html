@@ -17,6 +17,7 @@
 
   <h2>All sprints</h2>
   <a href="index.html">Wiki home</a>
+  <a href="code-tour.html">Code tour</a>
   <a href="sprint-0.html">Sprint 0 · Setup and plan</a>
   <a href="sprint-1.html">Sprint 1 · Buttons and screen</a>
   <a href="sprint-2.html">Sprint 2 · Hand sensor</a>
@@ -36,8 +37,9 @@
       <dt>Goal</dt><dd>Balls of light bounce off walls, real objects and hands, and the hand can pick them up.</dd>
       <dt>Demo</dt><dd>A ball bounces off a mug that the student slides across the desk. A hand hovers over a ball and picks it up.</dd>
       <dt>Weeks</dt><dd>Weeks 8 and 9</dd>
-      <dt>Dates</dt><dd>[start date] – [end date]</dd>
-      <dt>Status</dt><dd><span class="status todo">Not started</span></dd>
+      <dt>Dates</dt><dd>20 November 2026 – in progress</dd>
+      <dt>Status</dt><dd><span class="status todo">In progress (started early)</span></dd>
+      <dt>Review</dt><dd><a href="../docs/sprint-reviews/S4.md"><code>docs/sprint-reviews/S4.md</code></a> (mid-sprint)</dd>
     </dl>
 
     <div class="note">This sprint is a <strong>stretch goal</strong>. Only start it once the Sprint 3 demo has passed — Sprints 1 to 3 are the MVP.</div>
@@ -49,19 +51,19 @@
       <li>As a user, I can hover my hand over a ball to pick it up, or swipe to push it.</li>
     </ul>
 
-    <p>[Optional notes: anything changed from the plan and why.]</p>
+    <div class="note"><strong>Changed from the plan.</strong> Started before the Sprint 3 demo passed, because Sprint 3 is waiting on the camera mount and this sprint is all software. Objects are the background-subtraction outlines from Sprint 3, not markers, so balls bounce off real shapes. Hands come from the webcam, not an IR frame: the hand's padded outline is a collider too.</div>
 
     <table>
       <tr><th>Day</th><th>Step</th><th>Done when</th><th>Status</th></tr>
-      <tr><td class="day">1</td><td>Run <code>node tests/test_physics.js</code>. Read <code>web/physics.js</code>. Each person explains one function.</td><td>12 tests pass, everyone can explain <code>step()</code></td><td class="status todo">To do</td></tr>
-      <tr><td class="day">2</td><td>Open the desk page with no hardware: press <code>b</code> to add balls, watch them bounce off the walls.</td><td>Balls bounce off all four walls</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">3</td><td>Connect a real object (a marker) and slide it near a ball. Check the ball moves.</td><td>Ball is pushed by the object</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">4</td><td>Try a hand swipe and a hover. Check hover picks up the ball after about 0.6 seconds.</td><td>Swipe pushes, hover picks up</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">1</td><td>Run <code>node tests/test_physics.js</code>. Read <code>web/physics.js</code>. Each person explains one function.</td><td>12 tests pass, everyone can explain <code>step()</code></td><td class="status done">Done (25 tests; see the <a href="code-tour.html#page">code tour</a>)</td></tr>
+      <tr><td class="day">2</td><td>Open the desk page with no hardware: press <code>b</code> to add balls, watch them bounce off the walls.</td><td>Balls bounce off all four walls</td><td class="status done">Done</td></tr>
+      <tr><td class="day">3</td><td>Connect a real object and slide it near a ball. Check the ball moves.</td><td>Ball is pushed by the object</td><td class="status done">Done (any object, no marker)</td></tr>
+      <tr><td class="day">4</td><td>Try a hand swipe and a hover. Check hover picks up the ball after about 0.6 seconds.</td><td>Swipe pushes, hover picks up</td><td class="status todo">Half: swipe pushes; hover not built</td></tr>
       <tr><td class="day">5</td><td>Tune the constants at the top of <code>web/physics.js</code>: bounce, friction, hold time. Write down each change and why.</td><td>Changes logged in the team notes</td><td class="status todo">To do</td></tr>
       <tr><td class="day">6</td><td>Add one extra test to <code>tests/test_physics.js</code> for a case that broke during tuning.</td><td>13 or more tests pass</td><td class="status todo">To do</td></tr>
       <tr><td class="day">7</td><td>Playtest with the team: 5-minute session each, write down what feels wrong.</td><td>List of 5 "feel" issues</td><td class="status todo">To do</td></tr>
       <tr><td class="day">8</td><td>Fix the top issues. Check the flash effect and ball colours.</td><td>Each issue closed or moved to the backlog</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">9</td><td>Full run with the camera, IR sensor, projector and balls together. Record 3 minutes on a phone.</td><td>Recording saved</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">9</td><td>Full run with the camera, projector and balls together. Record 3 minutes on a phone.</td><td>Recording saved</td><td class="status todo">To do</td></tr>
       <tr><td class="day">10</td><td>Sprint review and demo.</td><td>Demo checklist passes</td><td class="status todo">To do</td></tr>
     </table>
   </section>
@@ -71,21 +73,21 @@
     <p>This is the first sprint with real automated tests of its own — <code>tests/test_physics.js</code> runs without any hardware, so run it every time you change <code>web/physics.js</code>.</p>
     <table>
       <tr><th>ID</th><th>Test</th><th>How to run</th><th>Expected</th><th>Result</th></tr>
-      <tr><td>T1</td><td>Physics unit tests pass</td><td><code>node tests/test_physics.js</code></td><td><code>All physics tests passed</code> — 12 tests, 13+ after day 6</td><td>[pass/fail]</td></tr>
-      <tr><td>T2</td><td>Balls bounce off the walls</td><td>Open the desk page, press <code>b</code> a few times</td><td>Balls bounce off all four walls</td><td>[pass/fail]</td></tr>
-      <tr><td>T3</td><td>A slid object pushes a ball</td><td>Slide a marked object into a moving ball</td><td>The ball is pushed away and the object flashes</td><td>[pass/fail]</td></tr>
-      <tr><td>T4</td><td>A hand swipe pushes a ball</td><td>Swipe a hand quickly across a ball</td><td>The ball moves in the swipe direction</td><td>[pass/fail]</td></tr>
-      <tr><td>T5</td><td>A hovering hand picks up a ball</td><td>Hold a hand still over a ball for about 0.6 s</td><td>The ball is picked up and follows the hand</td><td>[pass/fail]</td></tr>
+      <tr><td>T1</td><td>Physics unit tests pass</td><td><code>node tests/test_physics.js</code></td><td><code>All physics tests passed</code> — 12 tests, 13+ after day 6</td><td>Pass (25 tests)</td></tr>
+      <tr><td>T2</td><td>Balls bounce off the walls</td><td>Open the desk page, press <code>b</code> a few times</td><td>Balls bounce off all four walls</td><td>Pass</td></tr>
+      <tr><td>T3</td><td>A slid object pushes a ball</td><td>Slide a marked object into a moving ball</td><td>The ball is pushed away and the object flashes</td><td>Partial — pushed, but the object doesn\'t flash yet</td></tr>
+      <tr><td>T4</td><td>A hand swipe pushes a ball</td><td>Swipe a hand quickly across a ball</td><td>The ball moves in the swipe direction</td><td>Pass (check again on the projector)</td></tr>
+      <tr><td>T5</td><td>A hovering hand picks up a ball</td><td>Hold a hand still over a ball for about 0.6 s</td><td>The ball is picked up and follows the hand</td><td>Fail — not built yet</td></tr>
       <tr><td>T6</td><td>Balls stay on screen</td><td>Run with several balls for 2 minutes</td><td>No ball ever leaves the projection</td><td>[pass/fail]</td></tr>
       <tr><td>T7</td><td>No stuck balls</td><td>Same 2-minute run, watch the corners</td><td>No ball jitters in place or sticks to a wall</td><td>[pass/fail]</td></tr>
-      <tr><td>T8</td><td>Full stack run</td><td>Camera, IR sensor, projector and balls together for 2 minutes</td><td>No crash, no errors in the bridge window</td><td>[pass/fail]</td></tr>
+      <tr><td>T8</td><td>Full stack run</td><td>Camera, projector and balls together for 2 minutes</td><td>No crash, no errors in the bridge window</td><td>[pass/fail]</td></tr>
       <tr><td>T9</td><td>Regression test from tuning</td><td>The extra test added on day 6</td><td>Passes, and still passes after later tuning</td><td>[pass/fail]</td></tr>
     </table>
   </section>
 
   <section id="expected">
     <h2>Expected outcome</h2>
-    <p>By the end of Sprint 4 everything built so far should be working together in one loop. The projector draws balls of light; the camera supplies real object positions from Sprint 3; the IR frame supplies hand positions from Sprint 2. Balls bounce off the desk edges, off real objects as you slide them (with the object flashing on contact), and off hands.</p>
+    <p>By the end of Sprint 4 everything built so far should be working together in one loop. The projector draws balls of light; the camera supplies real object positions from Sprint 3; the webcam supplies the hand and its outline from Sprint 2. Balls bounce off the desk edges, off real objects as you slide them (with the object flashing on contact), and off hands.</p>
     <p>A fast hand swipe should push a ball; a hand held still over one for about 0.6 seconds should pick it up. The constants at the top of <code>web/physics.js</code> — bounce, friction, hold time — get tuned by playtesting, with every change written down so you can explain the choices later, and any case that broke during tuning becomes a new test.</p>
     <p>The sprint ends with a 3-minute phone recording of the whole desk running, which is also your backup if the live demo misbehaves in Sprint 6.</p>
 
@@ -106,7 +108,21 @@
 
   <section id="actual">
     <h2>What actually happened</h2>
-    <div class="fill">[Write here after testing: what worked, what broke, bugs you hit and how you fixed them, anything that took longer than expected.]</div>
+    <p><strong>20 November.</strong> <code>web/physics.js</code> was written as maths only (it never draws), so the same file runs on the page and in <code>node tests/test_physics.js</code>, which has 25 tests. On the Desk screen, button 2 or <code>b</code> adds a ball, up to 20.</p>
+    <ul>
+      <li>Balls bounce off the four edges, off each other, and off the <strong>real outline</strong> of every object the camera finds, so a ball glances off the slanted side of a remote.</li>
+      <li><strong>Moving objects push balls.</strong> The bridge sends each object's speed, and a ball hit by a moving object takes it on. Between camera updates the page slides outlines forward (<code>OBJECT_PREDICT</code> in <code>web/index.html</code>), and a fast object that lands over a ball pushes it out of the front.</li>
+      <li><strong>Hands push balls.</strong> The hand's outline (all 21 landmarks, padded) is drawn faintly in blue and acts like an object: a sweep knocks a ball away, a still hand is a wall. The <code>h</code> mouse hand does the same with no camera.</li>
+      <li>Moves are cut into 1/240 s slices so a fast ball can't pass through a thin object; speed is capped; a long frame from a hidden tab is cut short; a hit makes the ball flash.</li>
+    </ul>
+    <h3>Still open</h3>
+    <ul>
+      <li>Hover to pick up a ball (about 0.6 s).</li>
+      <li>The <em>object</em> should flash when hit; only the ball does now.</li>
+      <li>Tuning log (day 5), a regression test from tuning (day 6), the playtest (days 7–8), the 3-minute recording (day 9), and the 2-minute run.</li>
+      <li>Everything so far was tested with the page on the laptop screen. On the projector, the balls are light on the desk that the camera can see (Sprint 3, day 6).</li>
+    </ul>
+    <p>The mid-sprint review is in <code>docs/sprint-reviews/S4.md</code>.</p>
   </section>
 </main>
 </div>

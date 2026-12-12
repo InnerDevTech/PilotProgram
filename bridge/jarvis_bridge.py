@@ -37,6 +37,9 @@ part of the camera picture is the desk:
 
     python bridge/calibrate_desk.py
 
+GET /camera.mjpg is the live camera view for the page's v key: the webcam
+picture with what the object sensor sees drawn on it.
+
 Sprint 3 adds the object sensor (bridge/object_tracker.py). It runs inside
 the hand tracker's camera loop, and only while the page shows the Desk
 screen: the page sends POST /objects?on=1 when it opens Desk (which also
@@ -342,8 +345,11 @@ class JarvisHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/events":
+        route = self.path.split("?")[0]
+        if route == "/events":
             self.serve_events()
+        elif route == "/camera.mjpg":
+            self.serve_camera()
         else:
             super().do_GET()
 
@@ -351,6 +357,9 @@ class JarvisHandler(SimpleHTTPRequestHandler):
         route = self.path.split("?")[0]
         if route == "/objects":
             self.switch_objects()
+            return
+        if route == "/record":
+            self.start_recording()
             return
         if route != "/beep":
             self.send_error(404)
@@ -384,6 +393,61 @@ class JarvisHandler(SimpleHTTPRequestHandler):
 
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def start_recording(self):
+        """POST /record: save the next few seconds of camera frames to disk.
+
+        For tuning the object sensor on real pictures. The page hears when it
+        starts and when it is saved through the event stream. 503 with no camera.
+        """
+        hands = self.server.hands
+        if hands is None or not hasattr(hands, "start_recording"):
+            self.send_response(503)
+        else:
+            hands.start_recording()
+            self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def serve_camera(self):
+        """GET /camera.mjpg?view=camera|mask: the live camera view, as MJPEG.
+
+        MJPEG is a stream of JPEG pictures one after another, which an <img>
+        tag shows as live video with no code at all. Pictures are only made
+        while this is open, so it costs nothing when nobody is watching.
+        503 when there is no camera.
+        """
+        hands = self.server.hands
+        if hands is None or not hasattr(hands, "latest_view"):
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        query = parse_qs(urlparse(self.path).query)
+        mode = query.get("view", ["camera"])[0]
+
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        number = -1
+        try:
+            while True:
+                hands.want_view(mode)
+                latest = hands.latest_view(number, timeout=1.0)
+                if latest is None:
+                    if not hands.connected:
+                        break           # no camera: end the stream, the page says so
+                    continue
+                number, jpeg = latest
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n"
+                                 b"Content-Length: " + str(len(jpeg)).encode() +
+                                 b"\r\n\r\n" + jpeg + b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # the view was closed
 
     def serve_events(self):
         """One Server-Sent Events stream, held open for as long as the tab is."""

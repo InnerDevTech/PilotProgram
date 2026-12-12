@@ -39,6 +39,8 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
+
 try:
     import cv2
 except ImportError:  # pragma: no cover
@@ -79,6 +81,12 @@ MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
 # steady dot needs.
 PALM_LANDMARKS = (0, 5, 17)
 
+# The hand's outline for the balls to bounce off (Sprint 4): the shape round
+# all 21 landmarks, pushed out by this fraction of the palm's width. The
+# landmarks sit on the middle of each finger, so without the push the outline
+# would run down the middle of the outer fingers instead of along their edge.
+HAND_OUTLINE_PADDING = 0.15
+
 # How sure MediaPipe has to be. Low values find hands in poor light but also
 # find them in the woodgrain; these are the Sprint 2 "no false hands" knobs,
 # together with PresenceGate.
@@ -97,15 +105,39 @@ MOVE_THRESHOLD = 0.002
 # the webcam's exposure to settle after the page changed.
 OBJECT_SETTLE_SECONDS = 1.0
 
-# Look for objects on every Nth frame only. Background subtraction costs
-# about as much as MediaPipe, and doing it on every frame would halve how
-# smoothly the hand dot moves. Objects sit still; every other frame is plenty.
-OBJECT_EVERY_N_FRAMES = 2
+# Look for objects on every Nth frame. The object sensor works on a half-size
+# picture (about 10 ms a frame), so every frame is affordable, and a slid mug
+# needs it. Raise this if the hand dot ever feels sluggish on the Desk screen.
+OBJECT_EVERY_N_FRAMES = 1
 
 # Objects are re-sent at most this often, and only when one has moved this
-# far across the desk. A new object or a removed one is sent straight away.
-OBJECT_SEND_SECONDS = 0.1
+# far across the desk or its speed has changed this much (desk widths a
+# second). A new object or a removed one is sent straight away.
+OBJECT_SEND_SECONDS = 1 / 30
 OBJECT_MOVE_THRESHOLD = 0.004
+OBJECT_SPEED_THRESHOLD = 0.05
+
+# ---- the camera view on the desk page (v key) ----
+
+# Pictures for the camera view are only made while someone is watching, at
+# most this many a second, as JPEGs of this quality (out of 100).
+VIEW_FPS = 12
+VIEW_QUALITY = 70
+
+# How long one request for the view keeps pictures coming. The bridge asks
+# again every frame it sends, so closing the view stops them within this.
+VIEW_LINGER_SECONDS = 2.0
+
+# ---- recording a clip for tuning (r key in the camera view) ----
+
+# A recording keeps this many seconds of raw camera frames, every Nth frame,
+# as high-quality JPEGs, in recordings/<date-time>/ in the project folder.
+# Along with them: where MediaPipe saw the hand in each, and the object
+# sensor's photo of the empty desk - so the clip can be replayed exactly.
+RECORD_SECONDS = 8
+RECORD_EVERY_N_FRAMES = 2
+RECORD_QUALITY = 95
+RECORDINGS_DIR = Path(__file__).resolve().parent.parent / "recordings"
 
 
 # --------------------------------------------------------------- the model --
@@ -165,6 +197,23 @@ class HandTracker:
         self._last_objects = None
         self._last_objects_at = 0.0
         self._frame_count = 0
+        self._last_tracked = []         # the objects from the last frame
+
+        # The camera view. want_view() and latest_view() are called from web
+        # server threads; _update_view() from the camera thread.
+        self._view_mode = "camera"
+        self._view_until = 0.0
+        self._view_at = 0.0
+        self._view_jpeg = None
+        self._view_count = 0
+        self._view_ready = threading.Condition()
+
+        # Recording. start_recording() is called from a web server thread;
+        # _record() writes the files from the camera thread.
+        self._record_folder = None
+        self._record_until = 0.0
+        self._record_frames = []
+        self._record_count = 0
 
     # ---- the bits the bridge calls ----
 
@@ -206,8 +255,39 @@ class HandTracker:
 
         return desk_geometry.apply_homography(self._matrix, pixel)
 
-    def _publish(self, point):
-        """Send a position, but only when it is worth sending."""
+    def hand_outline(self, landmarks, frame_width, frame_height):
+        """The hand's outline in desk coordinates: [[x, y], ...]. Pure.
+
+        The convex hull round the landmarks - like a rubber band stretched
+        round the hand - pushed outwards by HAND_OUTLINE_PADDING of the palm
+        width so it covers the fingers' edges.
+        """
+        if self._matrix is None:
+            raise ValueError("not calibrated")
+
+        points = np.array([[mark.x * frame_width, mark.y * frame_height]
+                           for mark in landmarks], dtype=np.float64)
+        hull = np.array(convex_hull(points.tolist()))
+        centre = hull.mean(axis=0)
+
+        palm = float(np.hypot(*(points[5] - points[17]))) if len(points) > 17 else 0.0
+        push = palm * HAND_OUTLINE_PADDING
+
+        outline = []
+        for corner in hull:
+            away = corner - centre
+            length = float(np.hypot(*away)) or 1.0
+            pixel = corner + away / length * push
+            x, y = desk_geometry.apply_homography(self._matrix, (float(pixel[0]), float(pixel[1])))
+            outline.append([round(x, 4), round(y, 4)])
+        return outline
+
+    def _publish(self, point, outline=None):
+        """Send a position, but only when it is worth sending.
+
+        `outline` (desk coordinates) goes along with it when given, for the
+        balls to bounce off.
+        """
         if point is None:
             if self._last_present is not False:
                 self.broadcaster.send({"type": "hand", "present": False})
@@ -222,7 +302,10 @@ class HandTracker:
             if dx < MOVE_THRESHOLD and dy < MOVE_THRESHOLD:
                 return
 
-        self.broadcaster.send({"type": "hand", "x": round(x, 4), "y": round(y, 4)})
+        message = {"type": "hand", "x": round(x, 4), "y": round(y, 4)}
+        if outline:
+            message["outline"] = outline
+        self.broadcaster.send(message)
         self._last_sent = (x, y)
         self._last_present = True
 
@@ -301,15 +384,19 @@ class HandTracker:
             result = landmarker.detect_for_video(image, stamp_ms)
 
             point = None
+            outline = None
             if result.hand_landmarks:
                 try:
                     point = self.frame_to_desk(result.hand_landmarks[0], width, height)
+                    outline = self.hand_outline(result.hand_landmarks[0], width, height)
                 except ValueError:
                     point = None
 
             self._frame_count += 1
             if self._frame_count % OBJECT_EVERY_N_FRAMES == 0:
                 self._track_objects(frame, result.hand_landmarks, width, height)
+            self._update_view(frame, result.hand_landmarks, width, height)
+            self._record(frame, result.hand_landmarks, width, height)
 
             # A hand held beside the desk is a real hand, but it is not on the
             # desk, so it must not put a dot on the projection.
@@ -322,7 +409,7 @@ class HandTracker:
                     # leave the dot where it was last seen.
                     continue
                 smoothed = self._smoother.update(point)
-                self._publish(smoothed)
+                self._publish(smoothed, outline)
                 if self.verbose:
                     print(f"hand at ({smoothed[0]:.3f}, {smoothed[1]:.3f})")
             else:
@@ -342,6 +429,7 @@ class HandTracker:
             now = time.perf_counter()
 
         if not self._objects_wanted:
+            self._last_tracked = []
             if self._objects_state != "off":
                 self._set_objects_state("off")
                 self._send_objects({"type": "objects", "objects": []}, now)
@@ -368,6 +456,7 @@ class HandTracker:
         hands = [[(mark.x * width, mark.y * height) for mark in hand]
                  for hand in hand_landmarks]
         objects = self._detector.process(frame, hands, now)
+        self._last_tracked = objects
 
         if not self._detector.ready:
             return
@@ -378,6 +467,121 @@ class HandTracker:
         self._set_objects_state("tracking")
         size = self._detector.frame_size
         self._publish_objects(object_tracker.objects_event(objects, size, self._matrix), now)
+
+    # ---- the camera view ----
+
+    def want_view(self, mode="camera"):
+        """Someone is watching the camera view: keep pictures coming for a bit.
+
+        mode is "camera" or "mask". Safe to call from any thread.
+        """
+        self._view_mode = "mask" if mode == "mask" else "camera"
+        self._view_until = time.perf_counter() + VIEW_LINGER_SECONDS
+
+    def latest_view(self, after=-1, timeout=1.0):
+        """Wait for a camera-view picture newer than number `after`.
+
+        Returns (number, jpeg bytes), or None if none came within `timeout`.
+        """
+        with self._view_ready:
+            if self._view_count <= after:
+                self._view_ready.wait(timeout)
+            if self._view_count <= after or self._view_jpeg is None:
+                return None
+            return self._view_count, self._view_jpeg
+
+    def _update_view(self, frame, hand_landmarks, width, height, now=None):
+        """Make the next camera-view picture, if anyone is watching."""
+        if now is None:
+            now = time.perf_counter()
+        if now > self._view_until or now - self._view_at < 1 / VIEW_FPS:
+            return
+        if object_tracker is None or cv2 is None:
+            return
+        self._view_at = now
+
+        hands = [[(mark.x * width, mark.y * height) for mark in hand]
+                 for hand in hand_landmarks]
+        detector = self._detector if self._objects_wanted else None
+        picture = object_tracker.debug_picture(
+            frame, detector, self._last_tracked, hands, self._view_mode,
+            object_tracker._desk_outline(self._matrix), self._objects_state)
+
+        ok, jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, VIEW_QUALITY])
+        if not ok:
+            return
+        with self._view_ready:
+            self._view_jpeg = jpeg.tobytes()
+            self._view_count += 1
+            self._view_ready.notify_all()
+
+    # ---- recording a clip ----
+
+    def start_recording(self, seconds=RECORD_SECONDS, folder=None):
+        """Start saving the next `seconds` of camera frames. Any thread.
+
+        Returns the folder the clip goes into.
+        """
+        if folder is None:
+            folder = RECORDINGS_DIR / time.strftime("%Y-%m-%d_%H-%M-%S")
+        self._record_frames = []
+        self._record_count = 0
+        self._record_folder = Path(folder)
+        self._record_until = time.perf_counter() + seconds
+        return self._record_folder
+
+    def _record(self, frame, hand_landmarks, width, height, now=None):
+        """Save this frame to the clip being recorded, if there is one."""
+        if self._record_folder is None or cv2 is None:
+            return
+        if now is None:
+            now = time.perf_counter()
+
+        folder = self._record_folder
+        if not self._record_frames and self._record_count == 0:
+            folder.mkdir(parents=True, exist_ok=True)
+            self._save_background(folder)
+            self.broadcaster.send({"type": "recording", "state": "started",
+                                   "folder": _shown_path(folder)})
+
+        if now > self._record_until:
+            self._finish_recording(folder)
+            return
+
+        self._record_count += 1
+        if self._record_count % RECORD_EVERY_N_FRAMES:
+            return
+        name = "frame_%04d.jpg" % (len(self._record_frames) + 1)
+        cv2.imwrite(str(folder / name), frame, [cv2.IMWRITE_JPEG_QUALITY, RECORD_QUALITY])
+        self._record_frames.append({
+            "file": name,
+            "time": round(now, 4),
+            "hands": [[[round(mark.x * width, 2), round(mark.y * height, 2)] for mark in hand]
+                      for hand in hand_landmarks],
+        })
+
+    def _save_background(self, folder):
+        """The object sensor's empty-desk photo, exactly, for replaying."""
+        detector = self._detector
+        if detector is None or not detector.ready:
+            return
+        model = detector.background
+        np.savez_compressed(str(folder / "empty_desk.npz"),
+                            background=model._background, sharp=model._sharp,
+                            work_size=np.array(detector.work_size),
+                            frame_size=np.array(detector.frame_size))
+
+    def _finish_recording(self, folder):
+        import json
+        info = {"frames": self._record_frames,
+                "objects_state": self._objects_state,
+                "calibrated": self._matrix is not None,
+                "matrix": None if self._matrix is None else np.asarray(self._matrix).tolist()}
+        (folder / "clip.json").write_text(json.dumps(info, indent=1))
+        self.broadcaster.send({"type": "recording", "state": "saved",
+                               "folder": _shown_path(folder),
+                               "frames": len(self._record_frames)})
+        self._record_folder = None
 
     def _set_objects_state(self, name):
         """Tell the page what the object sensor is doing, when that changes.
@@ -407,7 +611,14 @@ class HandTracker:
                     abs(after[n]["x"] - before[n]["x"]) > OBJECT_MOVE_THRESHOLD or
                     abs(after[n]["y"] - before[n]["y"]) > OBJECT_MOVE_THRESHOLD
                     for n in after)
-                if not moved:
+                # A change of speed matters even without much movement: the
+                # page keeps an object moving at its last speed, so it must
+                # hear promptly when that object stops.
+                sped = any(
+                    abs(after[n].get("vx", 0) - before[n].get("vx", 0)) > OBJECT_SPEED_THRESHOLD or
+                    abs(after[n].get("vy", 0) - before[n].get("vy", 0)) > OBJECT_SPEED_THRESHOLD
+                    for n in after)
+                if not moved and not sped:
                     return
 
         self._send_objects(event, now)
@@ -416,6 +627,40 @@ class HandTracker:
         self.broadcaster.send(event)
         self._last_objects = event
         self._last_objects_at = now
+
+
+def _shown_path(folder):
+    """The folder as the person would find it: relative to the project."""
+    try:
+        return str(Path(folder).relative_to(RECORDINGS_DIR.parent))
+    except ValueError:
+        return str(folder)
+
+
+def convex_hull(points):
+    """The corners of the smallest convex shape round the points, in order.
+
+    Andrew's "monotone chain": sort the points left to right, then walk along
+    the bottom and back along the top, dropping any point that would make the
+    outline turn inwards. Plain Python, so it needs no OpenCV.
+    """
+    pts = sorted(set(map(tuple, points)))
+    if len(pts) <= 2:
+        return [list(p) for p in pts]
+
+    def turn(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return [list(p) for p in lower[:-1] + upper[:-1]]
 
 
 # --------------------------------------------------------------- plumbing --

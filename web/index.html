@@ -292,6 +292,39 @@ html, body {
 #page.hand-present .screen { opacity: 0.32; }
 
 /* ---- first-load overlay (browsers block sound until a click) ---- */
+/* The camera view (v key): what the webcam sees and what the object sensor
+ * made of it. For testing on the laptop - shown on the projector, the camera
+ * would see its own picture on the desk. */
+#camera-panel {
+  display: none;
+  position: fixed;
+  right: 2vmin;
+  bottom: 8vmin;
+  width: min(46vw, 82vh);
+  z-index: 6;
+  background: #000;
+  border: 2px solid var(--accent);
+  border-radius: 1vmin;
+  overflow: hidden;
+}
+
+#camera-panel.on { display: block; }
+
+#camera-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: #000;
+}
+
+#camera-caption {
+  padding: 0.6vmin 1.2vmin;
+  font-size: 1.8vmin;
+  color: var(--ink-dim);
+  background: var(--panel);
+}
+
 #overlay {
   position: fixed;
   inset: 0;
@@ -361,7 +394,7 @@ html, body {
 
   <div id="legend">
     <div class="legend-item" data-button="1"><span class="key">1</span> Change screen</div>
-    <div class="legend-item" data-button="2"><span class="key">2</span> Start / pause</div>
+    <div class="legend-item" data-button="2"><span class="key">2</span> Start / pause <span id="start-note"></span></div>
     <div class="legend-item" data-button="3"><span class="key">3</span> Reset <span id="reset-note"></span></div>
     <div class="legend-item" data-button="4"><span class="key">4</span> Say the time</div>
     <div class="legend-item" data-button="knob"><span class="key">Knob</span> Timer minutes</div>
@@ -371,8 +404,14 @@ html, body {
 
 <canvas id="desk"></canvas>
 
+<div id="camera-panel">
+  <img id="camera-img" alt="">
+  <div id="camera-caption"></div>
+</div>
+
 <div id="overlay">Click anywhere to start (turns on sound)</div>
 
+<script src="physics.js"></script>
 <script>
 "use strict";
 
@@ -410,12 +449,25 @@ var state = {
   hand: null,
   demoHand: false,       // h key: the mouse stands in for the camera
 
+  /* Sprint 4. The hand's outline (desk coordinates) for the balls to bounce
+   * off, when it was last heard of, and how fast the hand is moving. */
+  handBody: null,        // {outline: [[x, y], ...], at: Date.now()}
+  handVel: { vx: 0, vy: 0 },
+  handSeen: null,        // {x, y, at}: last position, for working out speed
+
   /* Sprint 3. The objects on the desk, only while the Desk screen shows.
    * Each is {id, x, y, outline: [[x, y], ...]} in desk coordinates.
    * objectsState is what the object sensor is doing - see setObjectsHint. */
   objects: [],
-  objectsState: "off"
+  objectsAt: 0,          // when the bridge last sent them (Date.now())
+  objectsState: "off",
+
+  cameraView: "off"      // v key: "off", "camera" or "mask" (m key)
 };
+
+/* Sprint 4. The balls of light, and everything they bounce off. The maths
+ * is in web/physics.js; this page only feeds it and draws the result. */
+var world = new Physics.World(16 / 9);
 
 var el = {
   tabs: document.querySelectorAll(".tab"),
@@ -432,6 +484,10 @@ var el = {
   watchStatus: document.getElementById("watch-status"),
   deskHint: document.getElementById("desk-hint"),
   resetNote: document.getElementById("reset-note"),
+  startNote: document.getElementById("start-note"),
+  cameraPanel: document.getElementById("camera-panel"),
+  cameraImg: document.getElementById("camera-img"),
+  cameraCaption: document.getElementById("camera-caption"),
   legend: document.querySelectorAll(".legend-item"),
   toast: document.getElementById("toast"),
   overlay: document.getElementById("overlay"),
@@ -452,6 +508,7 @@ function showScreen(name) {
   // Opening or leaving Desk switches the bridge's object sensor on or off.
   if (wasDesk !== (name === "desk")) { switchObjects(name === "desk"); }
   el.resetNote.textContent = name === "desk" ? "(clear desk)" : "";
+  el.startNote.textContent = name === "desk" ? "(add a ball)" : "";
 
   for (var i = 0; i < el.screens.length; i++) {
     var screen = el.screens[i];
@@ -482,11 +539,7 @@ function pressButton(n) {
   }
 
   if (state.screen === "desk") {
-    if (n === 3) {
-      switchObjects(true);
-    } else {
-      showToast("Clear the desk and press 3 to start again");
-    }
+    if (n === 3) { switchObjects(true); } else { addBall(); }
     return;
   }
 
@@ -783,12 +836,36 @@ function highlightKey(name) {
  *   {"type": "hand", "present": false}           desk is clear
  *   {"type": "hand_status", "connected": true, "detail": "camera 0 ..."}
  *   {"type": "objects", "objects": [{"id": 1, "x": 0.4, "y": 0.6,
+ *                                    "vx": 0.3, "vy": 0,
  *                                    "outline": [[0.38, 0.55], ...]}]}
+ *   (vx and vy: how fast it is moving, desk widths/heights a second)
  *   {"type": "objects_status", "state": "capturing"}   see setObjectsHint
+ *
+ * THE BALLS (Sprint 4) live in web/physics.js, which measures the desk in
+ * desk HEIGHTS so balls stay round: a ball at world (x, y) is drawn at
+ * (x * height, y * height) pixels. They only move on the Desk screen.
  * ================================================================ */
 
 var HAND_RGB = "90, 215, 255";   // --accent, as RGB so it can fade out
 var OBJECT_RGB = "74, 222, 128"; // --green
+
+// A moving object is drawn - and bounced off - where it most likely is NOW,
+// not where the camera last saw it: moved on at its reported speed for the
+// time since that report, plus OBJECT_PREDICT seconds to make up for the
+// camera's own delay. Never more than OBJECT_PREDICT_MAX in all, so an
+// object whose updates stop does not drift away.
+var OBJECT_PREDICT = 0.06;
+var OBJECT_PREDICT_MAX = 0.2;
+
+// The bridge only sends the hand when it moves. No news for this long means
+// the hand is holding still, so it stops counting as moving.
+var HAND_STILL_AFTER = 0.12;    // seconds
+var HAND_SMOOTHING = 0.08;      // seconds: how much the hand's speed is smoothed
+var DEMO_HAND_RADIUS = 0.06;    // the h-key mouse hand's size, in desk heights
+
+// Ball colours, picked by ball number. Kept away from the hand's blue and
+// the outlines' green so the three never get mixed up.
+var BALL_RGB = ["251, 191, 36", "244, 114, 182", "167, 139, 250", "251, 146, 60", "248, 250, 252"];
 
 var deskCtx = el.desk.getContext("2d");
 var deskSize = { w: 0, h: 0, scale: 0 };
@@ -805,6 +882,10 @@ function resizeDesk() {
   el.desk.width = Math.round(deskSize.w * ratio);
   el.desk.height = Math.round(deskSize.h * ratio);
   deskCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  // The physics measures the desk in desk heights, so its width is the
+  // aspect ratio. Balls left outside a narrower desk bounce back in.
+  if (deskSize.w > 0 && deskSize.h > 0) { world.width = deskSize.w / deskSize.h; }
 }
 
 // Lengths are a fraction of the SHORTER side, so the dot stays round
@@ -862,7 +943,92 @@ function drawObject(object) {
   deskCtx.fillText("#" + object.id, x + deskLen(0.015), y - deskLen(0.01));
 }
 
-function drawDeskLayer() {
+// One ball: a soft glow, a solid middle, and a ring that pops out on a hit.
+function drawBall(ball) {
+  var unit = deskSize.h;
+  var x = ball.x * unit;
+  var y = ball.y * unit;
+  var r = ball.r * unit;
+  var rgb = BALL_RGB[(ball.id - 1) % BALL_RGB.length];
+
+  var glow = deskCtx.createRadialGradient(x, y, r * 0.6, x, y, r * 2);
+  glow.addColorStop(0, "rgba(" + rgb + ", 0.35)");
+  glow.addColorStop(1, "rgba(" + rgb + ", 0)");
+  deskCtx.fillStyle = glow;
+  deskCtx.beginPath();
+  deskCtx.arc(x, y, r * 2, 0, Math.PI * 2);
+  deskCtx.fill();
+
+  deskCtx.fillStyle = "rgba(" + rgb + ", 1)";
+  deskCtx.beginPath();
+  deskCtx.arc(x, y, r, 0, Math.PI * 2);
+  deskCtx.fill();
+
+  if (ball.flash > 0) {
+    deskCtx.strokeStyle = "rgba(" + rgb + ", " + ball.flash + ")";
+    deskCtx.lineWidth = r * 0.25;
+    deskCtx.beginPath();
+    deskCtx.arc(x, y, r * (1.2 + (1 - ball.flash) * 0.8), 0, Math.PI * 2);
+    deskCtx.stroke();
+  }
+}
+
+// The objects as they are most likely to be at `stamp`. Still objects come
+// back unchanged; moving ones are slid along by their speed.
+function objectsNow(stamp) {
+  var ahead = clamp((stamp - state.objectsAt) / 1000 + OBJECT_PREDICT, 0, OBJECT_PREDICT_MAX);
+  var out = [];
+
+  for (var i = 0; i < state.objects.length; i++) {
+    var object = state.objects[i];
+    var vx = object.vx || 0;
+    var vy = object.vy || 0;
+    if (!vx && !vy) { out.push(object); continue; }
+
+    var dx = vx * ahead;
+    var dy = vy * ahead;
+    var outline = [];
+    for (var p = 0; p < object.outline.length; p++) {
+      outline.push([object.outline[p][0] + dx, object.outline[p][1] + dy]);
+    }
+    out.push({ id: object.id, x: object.x + dx, y: object.y + dy,
+               vx: vx, vy: vy, outline: outline });
+  }
+
+  // The hand is one more thing to bounce off, moved on the same way.
+  if (state.handBody) {
+    var age = (stamp - state.handBody.at) / 1000;
+    var still = age > HAND_STILL_AFTER;
+    var hvx = still ? 0 : state.handVel.vx;
+    var hvy = still ? 0 : state.handVel.vy;
+    var lead = clamp(age + OBJECT_PREDICT, 0, OBJECT_PREDICT_MAX);
+    var shape = [];
+    for (var h = 0; h < state.handBody.outline.length; h++) {
+      shape.push([state.handBody.outline[h][0] + hvx * lead,
+                  state.handBody.outline[h][1] + hvy * lead]);
+    }
+    out.push({ id: "hand", vx: hvx, vy: hvy, outline: shape });
+  }
+  return out;
+}
+
+// The hand's outline, faint: so you can see what the balls bounce off.
+function drawHandBody(body) {
+  var points = body.outline;
+  if (!points || points.length < 3) { return; }
+  deskCtx.strokeStyle = "rgba(" + HAND_RGB + ", 0.45)";
+  deskCtx.lineWidth = deskLen(0.004);
+  deskCtx.lineJoin = "round";
+  deskCtx.beginPath();
+  deskCtx.moveTo(points[0][0] * deskSize.w, points[0][1] * deskSize.h);
+  for (var i = 1; i < points.length; i++) {
+    deskCtx.lineTo(points[i][0] * deskSize.w, points[i][1] * deskSize.h);
+  }
+  deskCtx.closePath();
+  deskCtx.stroke();
+}
+
+function drawDeskLayer(objects) {
   // The page can load before the window has a size - the bridge opens it
   // full screen while the cast to the projector is still being set up, so
   // the first measurement can honestly be 0x0. Catch up when a size turns
@@ -874,7 +1040,11 @@ function drawDeskLayer() {
   deskCtx.clearRect(0, 0, deskSize.w, deskSize.h);
 
   if (state.screen === "desk") {
-    for (var i = 0; i < state.objects.length; i++) { drawObject(state.objects[i]); }
+    objects = objects || objectsNow(Date.now());
+    for (var i = 0; i < objects.length; i++) {
+      if (objects[i].id === "hand") { drawHandBody(objects[i]); } else { drawObject(objects[i]); }
+    }
+    for (var b = 0; b < world.balls.length; b++) { drawBall(world.balls[b]); }
   }
   if (state.hand) { drawHand(state.hand); }
 
@@ -887,8 +1057,19 @@ function drawDeskLayer() {
 var lastDeskFrame = 0;
 
 function deskFrame() {
-  lastDeskFrame = Date.now();
-  drawDeskLayer();
+  var stamp = Date.now();
+
+  // Balls only move while Desk is showing; elsewhere they wait where they
+  // are. The first frame back on Desk has no time to make up.
+  if (state.screen === "desk") {
+    var dt = lastDeskFrame ? (stamp - lastDeskFrame) / 1000 : 0;
+    var objects = objectsNow(stamp);
+    world.setObjects(objects);
+    world.step(dt);
+  }
+
+  lastDeskFrame = stamp;
+  drawDeskLayer(objects);
   window.requestAnimationFrame(deskFrame);
 }
 
@@ -899,11 +1080,54 @@ function deskCatchUp(stamp) {
   if (stamp - lastDeskFrame > 200) { drawDeskLayer(); }
 }
 
-function setHand(x, y) {
-  state.hand = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+function addBall() {
+  if (!world.addBall()) {
+    showToast("That's the most balls the desk can hold (" + Physics.settings.MAX_BALLS + ")");
+  }
 }
 
-function clearHand() { state.hand = null; }
+// `outline` is the hand's shape in desk coordinates, for the balls; the
+// bridge sends it with every hand update. The hand's speed is worked out here
+// from one update to the next, smoothed like the objects' speeds.
+function setHand(x, y, outline) {
+  var now = Date.now();
+  x = clamp(x, 0, 1);
+  y = clamp(y, 0, 1);
+
+  var seen = state.handSeen;
+  if (seen) {
+    var dt = (now - seen.at) / 1000;
+    if (dt > 0 && dt < 0.5) {
+      var blend = 1 - Math.exp(-dt / HAND_SMOOTHING);
+      state.handVel.vx += blend * ((x - seen.x) / dt - state.handVel.vx);
+      state.handVel.vy += blend * ((y - seen.y) / dt - state.handVel.vy);
+    } else {
+      state.handVel = { vx: 0, vy: 0 };
+    }
+  }
+  state.handSeen = { x: x, y: y, at: now };
+  state.hand = { x: x, y: y };
+  state.handBody = outline && outline.length >= 3 ? { outline: outline, at: now } : null;
+}
+
+function clearHand() {
+  state.hand = null;
+  state.handBody = null;
+  state.handSeen = null;
+  state.handVel = { vx: 0, vy: 0 };
+}
+
+// The h-key demo hand has no camera outline, so give it a round one: then
+// the balls can be pushed about with the mouse, with no hardware at all.
+function demoHandOutline(x, y) {
+  var outline = [];
+  var rx = DEMO_HAND_RADIUS * (deskSize.h / (deskSize.w || 1));   // round on screen
+  for (var i = 0; i < 12; i++) {
+    var a = (i / 12) * Math.PI * 2;
+    outline.push([x + Math.cos(a) * rx, y + Math.sin(a) * DEMO_HAND_RADIUS]);
+  }
+  return outline;
+}
 
 /* ---- the object sensor (Sprint 3) ---- */
 
@@ -941,6 +1165,44 @@ function drawDeskHint() {
     }[state.objectsState] || "";
   }
   if (el.deskHint.textContent !== text) { el.deskHint.textContent = text; }
+}
+
+/* ---- the camera view (v key) ---- */
+
+var CAMERA_CAPTIONS = {
+  camera: "Camera view \u2014 green: objects \u00b7 red: thrown away, and why \u00b7 orange: hand and arm cut out \u2014 m: mask \u00b7 r: record \u00b7 v: hide",
+  mask: "Mask \u2014 white is \u201cnot the empty desk\u201d \u2014 m: camera \u00b7 r: record \u00b7 v: hide"
+};
+
+// "off", "camera" or "mask". The picture is a live MJPEG stream from the
+// bridge, which only makes pictures while one is open.
+function setCameraView(mode) {
+  if (mode !== "off" && (window.location.protocol === "file:")) {
+    showToast("The camera view needs the bridge running");
+    return;
+  }
+  state.cameraView = mode;
+  el.cameraPanel.classList.toggle("on", mode !== "off");
+
+  // An empty src closes the stream; a new query string opens a fresh one.
+  el.cameraImg.src = mode === "off" ? "" : "/camera.mjpg?view=" + mode + "&t=" + Date.now();
+  el.cameraCaption.textContent = CAMERA_CAPTIONS[mode] || "";
+}
+
+el.cameraImg.addEventListener("error", function () {
+  if (state.cameraView !== "off") {
+    el.cameraCaption.textContent = "No camera picture \u2014 is the bridge running with a camera? (v: hide)";
+  }
+});
+
+// r in the camera view: save a few seconds of raw camera frames to the
+// project's recordings/ folder, for tuning the object sensor on real pictures.
+function startRecording() {
+  fetch("/record", { method: "POST" })
+    .then(function (response) {
+      if (!response.ok) { showToast("Recording needs the bridge running with a camera"); }
+    })
+    .catch(function () { showToast("Recording needs the bridge running"); });
 }
 
 function setHandStatus(on, connected, text) {
@@ -992,7 +1254,7 @@ function connectToBridge() {
       if (message.present === false || typeof message.x !== "number") {
         clearHand();
       } else {
-        setHand(message.x, message.y);
+        setHand(message.x, message.y, message.outline);
       }
     } else if (message.type === "hand_status") {
       setHandStatus(true, message.connected,
@@ -1003,6 +1265,13 @@ function connectToBridge() {
       // Sprint 3. Only kept while Desk is showing; anything else is stale.
       state.objects = state.screen === "desk" && Array.isArray(message.objects)
         ? message.objects : [];
+      state.objectsAt = Date.now();
+    } else if (message.type === "recording") {
+      if (message.state === "started") {
+        showToast("Recording 8 seconds \u2014 move your hand, pick things up, put them down");
+      } else if (message.state === "saved") {
+        showToast("Saved " + message.frames + " frames to " + message.folder);
+      }
     } else if (message.type === "objects_status") {
       if (state.screen === "desk" || message.state === "off") {
         state.objectsState = message.state;
@@ -1029,7 +1298,10 @@ function connectToBridge() {
  * 7. KEYBOARD
  * Keys 1 to 4 stand in for the buttons and the arrows for the knob,
  * so the page can be demoed with no hardware at all. On the Desk screen,
- * c does the same as button 3: photograph the empty desk again.
+ * c does the same as button 3: photograph the empty desk again; b adds a
+ * ball (like button 2) and x clears them all away. Anywhere, v opens the
+ * camera view and m switches it between the camera and the mask; with it
+ * open, r records a few seconds of camera frames for tuning.
  * ================================================================ */
 
 // Where the mouse is, in desk coordinates. Only the demo hand uses it.
@@ -1039,7 +1311,7 @@ document.addEventListener("mousemove", function (event) {
   mouseAt.x = deskSize.w ? event.clientX / deskSize.w : 0.5;
   mouseAt.y = deskSize.h ? event.clientY / deskSize.h : 0.5;
 
-  if (state.demoHand) { setHand(mouseAt.x, mouseAt.y); }
+  if (state.demoHand) { setHand(mouseAt.x, mouseAt.y, demoHandOutline(mouseAt.x, mouseAt.y)); }
 });
 
 document.addEventListener("keydown", function (event) {
@@ -1055,12 +1327,27 @@ document.addEventListener("keydown", function (event) {
     nudgeTimerMinutes(-1);
   } else if ((event.key === "c" || event.key === "C") && state.screen === "desk") {
     pressButton(3);
+  } else if (event.key === "b" || event.key === "B") {
+    if (state.screen === "desk") {
+      highlightKey("2");
+      addBall();
+    } else {
+      showToast("Balls live on the Desk screen - press 1 to get there");
+    }
+  } else if ((event.key === "x" || event.key === "X") && state.screen === "desk") {
+    world.clearBalls();
+  } else if (event.key === "v" || event.key === "V") {
+    setCameraView(state.cameraView === "off" ? "camera" : "off");
+  } else if ((event.key === "m" || event.key === "M") && state.cameraView !== "off") {
+    setCameraView(state.cameraView === "mask" ? "camera" : "mask");
+  } else if ((event.key === "r" || event.key === "R") && state.cameraView !== "off") {
+    startRecording();
   } else if (event.key === "h" || event.key === "H") {
     // Demo stand-in for the camera: the mouse plays the part of a hand,
     // so the dot can be checked with nothing plugged in at all.
     state.demoHand = !state.demoHand;
     if (state.demoHand) {
-      setHand(mouseAt.x, mouseAt.y);
+      setHand(mouseAt.x, mouseAt.y, demoHandOutline(mouseAt.x, mouseAt.y));
       showToast("Demo hand on - move the mouse");
     } else {
       clearHand();

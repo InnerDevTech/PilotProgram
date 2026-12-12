@@ -19,6 +19,7 @@
 
   <h2>All sprints</h2>
   <a class="here">Wiki home</a>
+  <a href="code-tour.html">Code tour</a>
   <a href="sprint-0.html">Sprint 0 · Setup and plan</a>
   <a href="sprint-1.html">Sprint 1 · Buttons and screen</a>
   <a href="sprint-2.html">Sprint 2 · Hand sensor</a>
@@ -33,25 +34,26 @@
   <p class="sub">Jarvis Desk · FocusedAI internship</p>
 
   <dl class="infobox">
-    <dt>Project</dt><dd>A projector draws onto a desk, an overhead webcam tracks your hand with MediaPipe, and the same camera recognises marker-tagged objects.</dd>
+    <dt>Project</dt><dd>A projector draws onto a desk, an overhead webcam tracks your hand with MediaPipe, and the same camera finds whatever is on the desk (no markers). Balls of light bounce off hands and objects.</dd>
     <dt>Length</dt><dd>7 sprints over 12 weeks, 2 sessions a week of 90 minutes</dd>
     <dt>Started</dt><dd>9 October 2026</dd>
     <dt>Done when</dt><dd>The Sprint 6 demo checklist passes</dd>
+    <dt>Reference</dt><dd><a href="code-tour.html">Code tour</a> (every file explained) · sprint reviews in <code>docs/sprint-reviews/</code></dd>
   </dl>
 
   <section id="sprints">
     <h2>Sprints</h2>
     <table>
       <tr><th>Sprint</th><th>Weeks</th><th>Focus</th><th>Status</th></tr>
-      <tr><td><a href="sprint-0.html">Sprint 0</a></td><td>1</td><td>Setup and plan</td><td class="status todo">In progress</td></tr>
-      <tr><td><a href="sprint-1.html">Sprint 1</a></td><td>2–3</td><td>Buttons and screen</td><td class="status todo">In progress</td></tr>
+      <tr><td><a href="sprint-0.html">Sprint 0</a></td><td>1</td><td>Setup and plan</td><td class="status done">Done</td></tr>
+      <tr><td><a href="sprint-1.html">Sprint 1</a></td><td>2–3</td><td>Buttons and screen</td><td class="status todo">Paused — software done; mounting and wiring later</td></tr>
       <tr><td><a href="sprint-2.html">Sprint 2</a></td><td>4–5</td><td>Hand sensor</td><td class="status done">Done</td></tr>
-      <tr><td><a href="sprint-3.html">Sprint 3</a></td><td>6–7</td><td>Camera and calibration</td><td class="status todo">Not started</td></tr>
-      <tr><td><a href="sprint-4.html">Sprint 4</a></td><td>8–9</td><td>Physics loop</td><td class="status todo">Not started</td></tr>
+      <tr><td><a href="sprint-3.html">Sprint 3</a></td><td>6–7</td><td>Camera and calibration</td><td class="status todo">In progress — waiting on the camera arm for the mount</td></tr>
+      <tr><td><a href="sprint-4.html">Sprint 4</a></td><td>8–9</td><td>Physics loop</td><td class="status todo">In progress (started early)</td></tr>
       <tr><td><a href="sprint-5.html">Sprint 5</a></td><td>10–11</td><td>Polish and proof</td><td class="status todo">Not started</td></tr>
       <tr><td><a href="sprint-6.html">Sprint 6</a></td><td>12</td><td>Showcase and reflection</td><td class="status todo">Not started</td></tr>
     </table>
-    <p>Keep this status column in step with the <code>Status</code> field inside each sprint page. Setup instructions for the code live in <a href="../README.md">README.md</a>.</p>
+    <p>Updated 11 December 2026. Keep this status column in step with the <code>Status</code> field inside each sprint page. Setup instructions for the code live in <a href="../README.md">README.md</a>.</p>
   </section>
 
   <section id="roadmap">
@@ -61,7 +63,7 @@
       <tr><td>S0 Setup and plan</td><td>Everything installed, plan made, parts ordered</td><td>Tests pass and the button page runs with the keyboard</td></tr>
       <tr><td>S1 Buttons and screen</td><td>Physical buttons and knob control a live projector screen</td><td>Clock, timer and stopwatch run from the real buttons</td></tr>
       <tr><td>S2 Hand sensor</td><td>The webcam and MediaPipe show where a hand is</td><td>A glowing hand dot follows a real hand</td></tr>
-      <tr><td>S3 Camera and calibration</td><td>Camera mounted for good, sees marker objects, and the calibration is proven accurate</td><td>Rings sit on real objects and stay there when moved</td></tr>
+      <tr><td>S3 Camera and calibration</td><td>Camera mounted for good (on the camera arm), finds any object with no markers, and the calibration is proven accurate</td><td>Outlines and names sit on real objects and stay there when moved</td></tr>
       <tr><td>S4 Physics loop</td><td>Balls bounce off hands and objects</td><td>Balls bounce off a real mug and get picked up by a hand</td></tr>
       <tr><td>S5 Polish and proof</td><td>Stable, documented, tested</td><td>Full run without a teacher's help</td></tr>
       <tr><td>S6 Showcase</td><td>Presentation and reflection</td><td>Final demo to the class or a judge</td></tr>
@@ -75,7 +77,7 @@
     <ul>
       <li>Sprint 1: buttons, knob, clock, timer and stopwatch.</li>
       <li>Sprint 2: hand dot from the webcam, and the four-corner calibration it needs.</li>
-      <li>Sprint 3: rings on registered objects, calibrated.</li>
+      <li>Sprint 3: outlines and names on real objects, calibrated.</li>
     </ul>
     <p><strong>Stretch goals</strong>, only after the MVP demo passes:</p>
     <ul>

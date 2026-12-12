@@ -16,15 +16,15 @@ Built over 12 weeks as a FocusedAI internship project, in seven sprints.
 
 | Sprint | Weeks | Focus | Status |
 | --- | --- | --- | --- |
-| [0 — Setup and plan](wiki/sprint-0.html) | 1 | Tools installed, plan made, parts ordered | In progress |
-| [1 — Buttons and screen](wiki/sprint-1.html) | 2–3 | Buttons and knob drive a live projector screen | In progress |
+| [0 — Setup and plan](wiki/sprint-0.html) | 1 | Tools installed, plan made, parts ordered | Done |
+| [1 — Buttons and screen](wiki/sprint-1.html) | 2–3 | Buttons and knob drive a live projector screen | Paused (mounting and wiring later) |
 | [2 — Hand sensor](wiki/sprint-2.html) | 4–5 | The webcam and MediaPipe show where a hand is | Done |
 | [3 — Camera and calibration](wiki/sprint-3.html) | 6–7 | Camera finds the objects on the desk (no markers), lined up with the projection | In progress |
-| [4 — Physics loop](wiki/sprint-4.html) | 8–9 | Balls bounce off hands and objects | Not started |
+| [4 — Physics loop](wiki/sprint-4.html) | 8–9 | Balls bounce off hands and objects | In progress |
 | [5 — Polish and proof](wiki/sprint-5.html) | 10–11 | Stable, documented, tested | Not started |
 | [6 — Showcase](wiki/sprint-6.html) | 12 | Presentation and reflection | Not started |
 
-Started 9 October 2026.
+Started 9 October 2026. Every file is explained in the [code tour](wiki/code-tour.html), and each sprint has a review in `docs/sprint-reviews/`.
 
 **Sprints 1 to 3 are the minimum viable product.** Sprint 4 is a stretch goal. If time
 runs short, cut stretch goals first — never the sprint demo or the docs.
@@ -42,20 +42,23 @@ bridge/projector.py          cast to the projector, page full screen on it
 bridge/cast_click.ps1        clicks the projector in the Windows Cast panel
 bridge/hand_tracker.py       the hand sensor: webcam + MediaPipe (Sprint 2)
 bridge/object_tracker.py     the object sensor: background subtraction (Sprint 3)
+bridge/replay_clip.py        play a recorded camera clip back through the object sensor
 bridge/camera.py             finds the webcam by name (the Logitech C270)
 bridge/desk_geometry.py      camera pixels -> desk coordinates, and the steadying
 bridge/calibrate_desk.py     click the four corners of the projection, once
 bridge/models/               the MediaPipe model file lives here (not in git)
 jarvis_desk/jarvis_desk.ino  Uno sketch: 4 buttons, knob, buzzer
 web/index.html               the page the projector shows
+web/physics.js               the balls: bouncing off edges, objects and each other (Sprint 4)
 calibration.json             written by calibrate_desk.py (not in git)
 tests/test_bridge.py         22 tests, no hardware needed
 tests/test_projector.py      16 tests, no projector needed
 tests/test_desk_geometry.py  24 tests, no camera needed
 tests/test_hand_tracker.py   18 tests, no camera and no model needed
 tests/test_camera.py          7 tests, no camera needed
-tests/test_object_tracker.py 47 tests, no camera needed (painted frames)
-tests/test_desk_objects.py   13 tests, the Desk screen's plumbing, no camera needed
+tests/test_object_tracker.py 91 tests, no camera needed (painted frames)
+tests/test_desk_objects.py   31 tests, the Desk screen's plumbing, no camera needed
+tests/test_physics.js        25 tests for web/physics.js, run with Node (no packages)
 requirements.txt
 
 wiki/index.html              wiki home, open this first
@@ -80,9 +83,7 @@ The project also carries four small files that are easy to mistake for clutter:
 every time the bridge or the tests run, are already ignored by git, and can be
 deleted at any time — Python rebuilds them on the next run.
 
-Arriving in later sprints: `web/physics.js` and
-`tests/test_physics.js` (Sprint 4); and `docs/` for the Build Guide and the sprint
-reviews.
+Arriving in later sprints: `docs/` for the Build Guide and the sprint reviews.
 
 ---
 
@@ -165,14 +166,21 @@ Desk screen, the same camera loop also looks for objects and sends their outline
 ### Tests
 
 ```bash
-python -m pytest tests   # 147 tests, ends with "147 passed"
+python -m pytest tests   # 209 tests, ends with "209 passed"
 ```
 
 `pytest` is in `requirements.txt`. Use it rather than `unittest discover`, which
 silently skips the tests in `test_camera.py`.
 
 No hardware needed, so run them after any change to the bridge.
-`tests/test_physics.js` arrives with the physics loop in Sprint 4.
+
+The ball physics has its own tests, in JavaScript. They need Node.js and nothing else:
+
+```bash
+node tests/test_physics.js   # ends with "25 tests pass"
+```
+
+Run them after any change to `web/physics.js`.
 
 ### Keys on the desk page
 
@@ -180,8 +188,12 @@ No hardware needed, so run them after any change to the bridge.
 | --- | --- |
 | `1` – `4` | Stand in for the four buttons: move between Home, Timer, Stopwatch and Desk, and speak the time |
 | `c` | On Desk: photograph the empty desk again (same as button 3) |
-| `h` | Let the mouse stand in for a hand, to check the dot with no camera (Sprint 2) |
-| `b` | Add a ball (Sprint 4) |
+| `h` | Let the mouse stand in for a hand, to check the dot with no camera (Sprint 2) — on Desk it pushes balls too |
+| `b` | On Desk: add a ball (same as button 2) |
+| `x` | On Desk: clear all the balls |
+| `v` | Open or close the camera view: what the webcam sees and what the object sensor made of it |
+| `m` | In the camera view: switch between the camera picture and the mask |
+| `r` | In the camera view: record 8 seconds of camera frames to `recordings/`, for tuning |
 
 ---
 
@@ -350,8 +362,9 @@ screen with a green outline and a number round every object, and the hand dot on
   back from the button), so keep it clear when you switch to it. The screen says so.
 - Button **3** (or `c`) on Desk means "clear desk": photograph it empty again.
 - Leaving Desk switches object tracking off, so the clock, timer and stopwatch run
-  exactly as before, and the hand dot is as smooth as before. On Desk the camera
-  looks for objects on every other frame, so the dot may feel a touch less smooth.
+  exactly as before. On Desk the camera looks for objects on every frame as well as
+  the hand; that is cheap (a half-size picture, about 10 ms), but if the dot ever feels
+  sluggish there, raise `OBJECT_EVERY_N_FRAMES` in `bridge/hand_tracker.py`.
 - A timer that finishes while Desk is showing jumps to the Timer screen as usual.
 
 Why only on Desk: the camera compares the desk with a photo of it, and on the other
@@ -360,6 +373,36 @@ objects. Desk keeps the projection still. **With the projector on, this still ne
 work** — the green outlines are projected light landing next to the object, and the
 camera will see that too. Until that is solved, test Desk with the page on the laptop
 screen and the camera pointing at the desk.
+
+### Balls (Sprint 4, so far)
+
+On the Desk screen, button **2** or `b` adds a ball of light, up to 20. Balls bounce
+off the edges of the desk, off each other, and off the outline of every object the
+camera has found — the real outline, so a ball glances off the slanted side of a remote.
+They move only while Desk is showing, and wait where they are on the other screens.
+
+The maths is all in `web/physics.js`, which never draws anything, so it can be tested
+with Node. The knobs are at the top of that file: ball size, how much speed a bounce
+keeps off an edge, an object and another ball, friction, launch speed. Log every change
+and why (Sprint 4, day 5).
+
+**Moving objects push balls.** The bridge sends each object's speed along with its
+outline, and a ball hit by a moving object takes on its speed — slide a mug into a ball
+and it shoots off ahead. Between camera updates the page keeps sliding the outline along
+at that speed (plus a little extra for the camera's own delay, `OBJECT_PREDICT` in
+`web/index.html`), so the outline and the hitbox keep up with the mug instead of
+trailing behind it. If a fast object lands right over a ball between two updates, the
+ball is pushed out of the front, the way the object is going.
+
+**Hands push balls too.** The bridge sends the hand's outline with every hand update —
+the shape round all 21 landmarks, padded out to the edges of the fingers
+(`HAND_OUTLINE_PADDING` in `bridge/hand_tracker.py`). On Desk it is drawn faintly in
+blue, and balls bounce off it like any object: a sweep of the hand knocks a ball across
+the desk, and a hand held still is a wall. The page works out the hand's speed from one
+update to the next. The `h` mouse hand gets a round outline, so this works with no
+camera at all.
+
+Not yet: picking a ball up by hovering over it.
 
 ### On its own, for tuning
 
@@ -388,13 +431,110 @@ pale objects missed: lower it) and `MIN_AREA` (the smallest thing that counts). 
 shadow still shows up as an object, lower `SHADOW_DARKEST`; if a dark object still
 goes missing under a shadow, lower `TEXTURE_TOLERANCE` a little.
 
+### Seeing what it sees: the camera view
+
+Press `v` on the desk page (any screen) for a live panel of the webcam picture with
+the object sensor's decisions drawn on it:
+
+| On the picture | Means |
+| --- | --- |
+| Green outline, `#number`, arrow | An object it is tracking; the arrow shows where it is heading |
+| Red outline and a reason | A blob it threw away: `touches the edge`, `too small`, `too thin` or `off the desk` |
+| Orange shading | The hand and the arm strip, cut out on purpose |
+| White box | The edge of the projection, from the calibration |
+| Bar along the top | How many objects, how much of the picture differs from the empty desk (50% means "everything changed"), and the light correction (below) |
+
+`m` switches the panel to the mask: white is "not the empty desk". When an object
+goes missing, the mask shows whether the camera saw it at all, and the red reasons
+show why it was thrown away. The pictures are only made while the panel is open, so
+it costs nothing otherwise. Use it on the laptop, not the projector: projected onto
+the desk, the camera would be looking at its own picture.
+
+The same picture is what `python bridge/object_tracker.py --preview` shows, when the
+bridge is not running.
+
+### The webcam's own adjustments
+
+The C270 keeps re-choosing its exposure and colour balance. When an arm or a dark
+object comes into view, it can brighten the whole picture by a third — and compared
+with the empty-desk photo, that used to be "everything changed", which also stopped
+all tracking until `3` was pressed. Now each frame is first scaled back to the empty
+desk's brightness and colour: the typical change across the whole picture is the
+camera's doing, because objects and hands never cover most of it. The camera view's
+`light x1.24` shows the correction at work. `EXPOSURE_COMPENSATION` and
+`MAX_EXPOSURE_GAIN` in `bridge/object_tracker.py` control it.
+
+The same goes for the **grain** of the surface, and on carpet it mattered most. The
+empty-desk photo averages 30 frames, which smooths the camera's noise away, so every
+live frame is grainier than the photo — about 1.2 times on this desk with nothing going
+on, and about 1.55 times once a hand comes in and the camera darkens itself and turns
+its gain up. That made 30 to 40% of the carpet light up red in the camera view, merged
+patches of carpet into objects, and spoilt their outlines. Now the typical change in
+grain across the picture is divided out as well (`TEXTURE_COMPENSATION`, shown as
+`grain x1.55`), and only places whose texture changed differently from everywhere else
+count. On the recorded clip that took the changed area with a hand in view from about
+40% to about 1%.
+
+### Recording a clip for tuning
+
+With the camera view open, `r` saves the next 8 seconds of raw camera frames — no
+drawings on them — into `recordings/<date and time>/`, with where MediaPipe saw the
+hand in each frame and the object sensor's photo of the empty desk. That is enough to
+replay the exact same moment through the sensor away from the desk, to tune it on real
+pictures. Open Desk first (so the empty-desk photo exists), press `v`, then `r`, and do
+whatever is going wrong. `recordings/` is ignored by git.
+
+To play a clip back through the sensor — after changing a setting, say — use:
+
+```bash
+python bridge/replay_clip.py recordings/2026-11-20_19-30-14
+```
+
+It shows the same picture as the camera view, frame by frame (space pauses, `.` steps
+while paused, `m` for the mask, `q` quits). `--print` prints a line per frame instead,
+and `--save FOLDER` writes the annotated frames to a folder.
+
 Things it cannot know:
 
 - Anything on the desk when the empty-desk photo is taken becomes part of "empty".
   Take it away afterwards and its *gap* shows up as an object. Press `c`.
-- If the camera is knocked or the lights are switched, the whole picture changes and
-  the preview says so. Press `c`.
+- If the camera is knocked, or the room's lights are switched on or off, the whole
+  picture changes and the camera view says so. Press `3` (or `c`).
 - An object that pokes out of the camera's view is ignored, like an arm.
+
+**Held and carried objects.** The hand is cut out of the picture, and so is a strip
+running from the wrist out towards the arm, about as wide as a forearm. Without that,
+an object in your hand joins up with your arm, the arm runs off the edge of the picture,
+and the object is thrown away with it. While you hold something, its outline is only
+the part your fingers are not covering. An object that went away and comes back within
+3 seconds — picked up and put down, or carried — gets its number back straight away,
+even while it is still moving. Brand-new objects still have to sit still for half a
+second first. The strip's width is `ARM_WIDTH` in `bridge/object_tracker.py`.
+
+**Objects hidden in the hand.** A small object picked up right into the hand cannot be
+seen at all — the camera only sees the back of the hand. So an object that disappears
+under a hand is assumed to be *in* it, and moves with the hand. Put it down anywhere and
+it is recognised by its size and colour and gets its number back. (Passing a hand over
+an object and moving on works the same way: when the object shows again where it was,
+it is matched back.)
+
+**Held objects show only what can be seen.** While fingers cover part of an object, its
+outline is just the part peeking out, where it actually is — even a scrap too small to
+be an object on its own counts, as long as it is next to the hand and belongs to an
+object already being followed (`SCRAP_AREA`). When the object is completely hidden in
+the hand, nothing is drawn or sent to the balls: the hand is a collider itself, so it
+stands in for the object. The camera view shows a grey "#2 in hand" label instead, and
+the tracker keeps following it with the palm — the wrist and knuckles, which stay put
+while the fingers curl — so it gets its number back when it is put down. (An earlier
+version guessed at the hidden part by keeping the whole outline and sliding it along;
+it drifted away from the real object and could not know when the object turned.) A hand
+counts as "near" within one hand-padding of the object (`NEAR_HAND`), because the
+visible part of a held object sits just outside the fingers.
+
+**Speed.** Objects are looked for in a half-size copy of each frame (`WORK_WIDTH`),
+about four times quicker than full size and quick enough to follow a slid mug. Each
+object's speed is smoothed over a few frames so camera jitter does not count as
+movement (`VELOCITY_SMOOTHING`, `STILL_SPEED`).
 
 Not done yet: coping with the projection itself changing what the camera sees.
 

@@ -17,6 +17,7 @@
 
   <h2>All sprints</h2>
   <a href="index.html">Wiki home</a>
+  <a href="code-tour.html">Code tour</a>
   <a href="sprint-0.html">Sprint 0 · Setup and plan</a>
   <a href="sprint-1.html">Sprint 1 · Buttons and screen</a>
   <a href="sprint-2.html">Sprint 2 · Hand sensor</a>
@@ -33,18 +34,24 @@
   <section id="did">
     <h2>What I did</h2>
     <dl class="infobox">
-      <dt>Goal</dt><dd>The camera is mounted for good, it finds marker objects, and rings line up with them on the projection.</dd>
-      <dt>Demo</dt><dd>Place a labelled object on the desk. A ring appears around it in the right place, and it follows when moved.</dd>
+      <dt>Goal</dt><dd>The camera is mounted for good, it finds the objects on the desk, and their outlines line up with them on the projection. Calibration is proven accurate.</dd>
+      <dt>Demo</dt><dd>Put an object on the desk. Its outline and name appear on it in the right place, and they follow it when it is moved.</dd>
       <dt>Weeks</dt><dd>Weeks 6 and 7</dd>
-      <dt>Dates</dt><dd>[start date] – [end date]</dd>
-      <dt>Status</dt><dd><span class="status todo">Not started</span></dd>
+      <dt>Dates</dt><dd>16 November 2026 – in progress</dd>
+      <dt>Status</dt><dd><span class="status todo">In progress</span></dd>
+      <dt>Review</dt><dd><a href="../docs/sprint-reviews/S3.md"><code>docs/sprint-reviews/S3.md</code></a> (mid-sprint)</dd>
     </dl>
 
-    <div class="note"><strong>Changed from the plan.</strong> Sprint 2 switched the hand sensor from IR beams to the webcam, and a camera needs calibrating before it can place anything. So the calibration this sprint was going to build &mdash; turning camera pixels into desk positions, saving <code>calibration.json</code>, the bridge&rsquo;s <code>--camera</code> option &mdash; was built in Sprint 2 instead (<code>bridge/calibrate_desk.py</code> and <code>bridge/desk_geometry.py</code>). The plan&rsquo;s 24-dot <code>calibrate.py</code> is not needed. What is left of calibration here is <em>proving</em> it is accurate. That frees up this sprint for the objects, and for mounting the camera properly.</div>
+    <div class="note"><strong>Changed from the plan, twice.</strong>
+      <p><strong>1. No markers.</strong> The plan puts a printed ArUco marker on every object and names markers in <code>objects.json</code>. This build finds objects by <strong>background subtraction</strong>: the camera photographs the empty desk, and anything that differs from that photo is an object. Any object works with nothing stuck to it, and the Sprint 4 balls bounce off its real outline instead of a ring. The cost is that the desk knows <em>that</em> something is there, not <em>what</em> it is, so names need another way in (day 7).</p>
+      <p><strong>2. Calibration moved to Sprint 2.</strong> The webcam replaced the IR beams in Sprint 2, and a camera needs calibrating before it can place anything, so the camera-to-desk calibration (<code>calibration.json</code>, <code>bridge/calibrate_desk.py</code>) was built there. What is left here is proving it is accurate once the camera is mounted.</p>
+      <p><strong>The mount is now the camera arm.</strong> Instead of a fixed wall mount, the camera rides on a motorised arm (a DUM-E style double parallelogram), prototyped in K'NEX first on the boss's direction, then built in aluminum extrusion. Day 1 waits on that.</p>
+    </div>
 
     <h3>User stories</h3>
     <ul>
-      <li>As a user, I can name my objects in <code>objects.json</code> and see their names on the desk.</li>
+      <li>As a user, anything I put on the desk is found and outlined, with nothing stuck to it.</li>
+      <li>As a user, I can give an object a name and see its name on the desk.</li>
       <li>As a user, calibration checks itself and tells me if it is inaccurate.</li>
       <li>As a user, my hand and my objects are tracked at the same time by the one camera.</li>
     </ul>
@@ -53,68 +60,88 @@
     <ul>
       <li>Camera pixels to desk coordinates (the homography), saved in <code>calibration.json</code>.</li>
       <li>Four-corner calibration tool with a grid drawn back over the camera picture.</li>
-      <li>The camera runs by default with the C270 (<code>--camera</code> picks another by name or number, <code>--no-camera</code> turns it off).</li>
-      <li>A page layer over the screens that can draw on the desk (the hand dot uses it; the rings will too).</li>
+      <li>The camera runs by default with the C270, found by name.</li>
+      <li>A page layer over the screens that can draw on the desk.</li>
     </ul>
 
     <table>
       <tr><th>Day</th><th>Step</th><th>Done when</th><th>Status</th></tr>
-      <tr><td class="day">1</td><td>Mount the camera above the desk for good, pointing straight down (3D-printed wall mount). Check the whole projection rectangle is in view and an arm does not shadow it.</td><td>Camera preview shows the full rectangle; camera does not move when the desk is bumped</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">2</td><td>Lock the projector focus and turn off keystone correction. Mark both positions with tape. Re-run <code>python bridge/calibrate_desk.py</code> for the new camera position.</td><td>Projection edges are straight, new <code>calibration.json</code> saved, hand dot still follows</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">3</td><td>Write <code>bridge/make_markers.py</code>: it makes printable ArUco markers (OpenCV has them built in). Print 4 at 100% scale.</td><td>Black square measures about 4 cm</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">4</td><td>Write the marker finder (<code>bridge/object_tracker.py</code>): find markers in each camera frame and turn their centres into desk coordinates with the existing calibration. Add a <code>--preview</code> like the hand tracker&rsquo;s.</td><td>Preview draws a box and an ID on each marker</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">5</td><td>Share the camera: one loop reads each frame and gives it to both the hand finder and the marker finder (the camera can only be opened once). Run <code>python bridge/jarvis_bridge.py</code>.</td><td>Hand dot and marker positions both arrive at the page</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">6</td><td>Create <code>objects.json</code> (marker ID to name). Draw the rings on the page: blue with the name for a registered marker, amber for an unknown one.</td><td>Ring appears on the object with its name</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">7</td><td>Add the calibration check: the page shows target crosses at known desk positions, you put a marker on each, and the bridge reports the average error.</td><td>Average error under 2% of the desk width</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">8</td><td>Move the object to 5 spots and measure ring centre to object centre. Add 3 more objects to <code>objects.json</code>. Check a hand passing over a marker does not make its ring flicker away.</td><td>Average offset under 2 cm; rings ride out a hand passing over</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">9</td><td>Test in the real room lighting used for the demo. Fix problems (lighting, camera focus, marker flat).</td><td>Demo checklist passes in the demo room</td><td class="status todo">To do</td></tr>
-      <tr><td class="day">10</td><td>Sprint review and demo. Write <code>docs/sprint-reviews/S3.md</code>.</td><td>Demo checklist passes</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">1</td><td>Mount the camera above the desk for good, pointing straight down. This is now the camera arm: K'NEX prototype first (elbow plate being reprinted), aluminum later. Check the whole projection is in view and an arm does not shadow it.</td><td>Camera preview shows the full rectangle; camera does not move when the desk is bumped</td><td class="status todo">Waiting on the arm</td></tr>
+      <tr><td class="day">2</td><td>Lock the projector focus and turn off keystone correction. Mark both positions with tape. Re-run <code>python bridge/calibrate_desk.py</code> for the new camera position.</td><td>Projection edges are straight, new <code>calibration.json</code> saved, hand dot still follows</td><td class="status todo">Focus and keystone done; recalibrate after the mount</td></tr>
+      <tr><td class="day">3</td><td>Write the object finder (<code>bridge/object_tracker.py</code>): compare each frame with a photo of the empty desk, cut out the hand, turn what is left into numbered objects. Add a <code>--preview</code>.</td><td>Preview draws an outline and a number on each object</td><td class="status done">Done</td></tr>
+      <tr><td class="day">4</td><td>Share the camera: the object finder runs inside the hand tracker's loop, on a new fourth <strong>Desk</strong> screen only. Send outlines to the page.</td><td>Hand dot and object outlines both arrive at the page</td><td class="status done">Done</td></tr>
+      <tr><td class="day">5</td><td>Make it work on the real desk: shadows, the webcam's own exposure changes, carpet grain, the arm, objects held in a hand. Use the camera view (<code>v</code>, <code>m</code>, <code>r</code>) and <code>bridge/replay_clip.py</code>.</td><td>Shadows, a leaning body and a passing arm never make an object; a held object keeps its number</td><td class="status todo">In progress — body shadows still merge with objects</td></tr>
+      <tr><td class="day">6</td><td>Projector on: make the camera ignore the light the projector itself draws on the desk (outlines, balls, the hand dot).</td><td>With the projector on and balls moving, no "object" appears that is only projected light</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">7</td><td>Names: a way to name an object (for example, select it on Desk and type a name), saved in <code>objects.json</code> and matched by size and colour. Unnamed objects show differently (amber, like the plan's unregistered marker).</td><td>A named object shows its name; an unnamed one shows amber</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">8</td><td>Calibration check: the page shows target crosses at known desk positions, you put an object on each, and the bridge reports the average error.</td><td>Average error under 2% of the desk width</td><td class="status todo">To do (after the mount)</td></tr>
+      <tr><td class="day">9</td><td>Move an object to 5 spots and measure outline centre to object centre. Slide it for 2 minutes. Pass a hand over it. Then repeat in the real demo-room lighting.</td><td>Average offset under 2 cm; outline stays on it for 2 minutes; same results in the demo room</td><td class="status todo">To do</td></tr>
+      <tr><td class="day">10</td><td>Sprint review and demo. Finish <code>docs/sprint-reviews/S3.md</code>.</td><td>Demo checklist passes</td><td class="status todo">To do</td></tr>
     </table>
   </section>
 
   <section id="tests">
     <h2>Test cases</h2>
-    <p>These come from the sprint&rsquo;s demo checklist, plus the two numbers the plan asks you to measure (calibration error and ring offset). As in Sprint 2, keep the marker maths out of the camera loop so T1 runs with nothing plugged in.</p>
+    <p>As in Sprint 2, the maths stays out of the camera loop so T1 runs with nothing plugged in. The rest need the real desk.</p>
     <table>
       <tr><th>ID</th><th>Test</th><th>How to run</th><th>Expected</th><th>Result</th></tr>
-      <tr><td>T1</td><td>Automated tests</td><td><code>python -m pytest tests</code></td><td>All pass, including new tests for marker positions and <code>objects.json</code></td><td>[pass/fail]</td></tr>
+      <tr><td>T1</td><td>Automated tests</td><td><code>python -m pytest tests</code></td><td>All pass, including the object tracker and Desk tests</td><td>Pass (209 tests, 20 November)</td></tr>
       <tr><td>T2</td><td>Camera sees the whole desk from its mount</td><td><code>python bridge/hand_tracker.py --preview</code></td><td>The full projection rectangle is in frame</td><td>[pass/fail]</td></tr>
-      <tr><td>T3</td><td>Markers printed at the right size</td><td>Measure the black square on a printed marker</td><td>About 4 cm</td><td>[pass/fail]</td></tr>
-      <tr><td>T4</td><td>Calibration is accurate</td><td>Run the calibration check (day 7)</td><td>Average error under 2%</td><td>[pass/fail]</td></tr>
-      <tr><td>T5</td><td>Hand and objects together</td><td><code>python bridge/jarvis_bridge.py</code></td><td>Hand dot and rings both work at once</td><td>[pass/fail]</td></tr>
-      <tr><td>T6</td><td>Registered object</td><td>Place an object listed in <code>objects.json</code> on the desk</td><td>Blue ring plus the object&rsquo;s name</td><td>[pass/fail]</td></tr>
-      <tr><td>T7</td><td>Unregistered marker</td><td>Place a marker that is not in <code>objects.json</code></td><td>Amber ring, no name</td><td>[pass/fail]</td></tr>
-      <tr><td>T8</td><td>Ring offset</td><td>Move the object to 5 spots, measure ring centre to object centre</td><td>Average offset under 2 cm</td><td>[pass/fail]</td></tr>
-      <tr><td>T9</td><td>Ring tracks movement</td><td>Slide the object around for 2 minutes</td><td>The ring stays on it the whole time</td><td>[pass/fail]</td></tr>
-      <tr><td>T10</td><td>Works in the demo room</td><td>Repeat T4, T6 and T9 in the room and lighting you will demo in</td><td>Same results as on the bench</td><td>[pass/fail]</td></tr>
+      <tr><td>T3</td><td>Shadows are not objects</td><td>Desk screen, camera view (<code>v</code>, <code>m</code>). Lean over the desk and move an arm near an object</td><td>No new object appears, and the real object keeps its number</td><td>Partial — body shadows can still merge with an object</td></tr>
+      <tr><td>T4</td><td>Calibration is accurate</td><td>Run the calibration check (day 8)</td><td>Average error under 2%</td><td>[pass/fail]</td></tr>
+      <tr><td>T5</td><td>Hand and objects together</td><td><code>python bridge/jarvis_bridge.py</code>, Desk screen</td><td>Hand dot and outlines both work at once</td><td>Pass (laptop screen)</td></tr>
+      <tr><td>T6</td><td>Named object</td><td>Name an object, then put it on the desk</td><td>Its outline plus its name</td><td>[pass/fail]</td></tr>
+      <tr><td>T7</td><td>Unnamed object</td><td>Put down an object that has no name</td><td>Amber outline, no name</td><td>[pass/fail]</td></tr>
+      <tr><td>T8</td><td>Outline offset</td><td>Move the object to 5 spots, measure outline centre to object centre</td><td>Average offset under 2 cm</td><td>[pass/fail]</td></tr>
+      <tr><td>T9</td><td>Outline tracks movement</td><td>Slide the object around for 2 minutes</td><td>The outline stays on it the whole time</td><td>[pass/fail]</td></tr>
+      <tr><td>T10</td><td>Projector on</td><td>Desk screen on the projector, with a few balls moving</td><td>No object appears that is only projected light</td><td>[pass/fail]</td></tr>
+      <tr><td>T11</td><td>Works in the demo room</td><td>Repeat T4, T6, T9 and T10 in the room and lighting you will demo in</td><td>Same results as on the bench</td><td>[pass/fail]</td></tr>
     </table>
   </section>
 
   <section id="expected">
     <h2>Expected outcome</h2>
-    <p>By the end of Sprint 3 the camera is fixed above the desk looking straight down, and the calibration from Sprint 2 has been re-done for that position and measured at under 2% error &mdash; checked, not taken on trust.</p>
-    <p>A printed marker on a real object makes a ring appear around it on the desk: blue with its name if it is listed in <code>objects.json</code>, amber if it is not. The ring stays on the object as it is slid around, within about 2 cm of its centre, and the hand dot keeps working at the same time from the same camera.</p>
+    <p>By the end of Sprint 3 the camera is on its arm above the desk looking straight down, and the calibration from Sprint 2 has been redone for that position and measured at under 2% error — checked, not taken on trust.</p>
+    <p>Anything put on the desk is found and outlined, with nothing stuck to it. A named object shows its name; an unnamed one shows amber. The outline stays on the object as it is slid around, within about 2 cm of its centre, the hand dot keeps working at the same time from the same camera, and none of this is fooled by shadows or by the projector's own light.</p>
     <p>This is the last sprint of the MVP. If Sprints 1 to 3 pass, the project is a success even if Sprint 4 never happens.</p>
 
     <h3>Demo checklist</h3>
     <ul class="check">
       <li>The camera is on its permanent mount and the bridge reports the hand sensor connected.</li>
       <li>Average calibration error is under 2%.</li>
-      <li>A registered object shows its name and a blue ring.</li>
-      <li>Moving the object moves the ring with it.</li>
-      <li>An unregistered object shows an amber ring.</li>
-      <li>The hand dot still works with objects on the desk.</li>
+      <li>A named object shows its name and outline.</li>
+      <li>Moving the object moves the outline with it.</li>
+      <li>An unnamed object shows an amber outline.</li>
+      <li class="done">The hand dot still works with objects on the desk.</li>
+      <li>All of the above with the projector on.</li>
     </ul>
 
     <h3>Definition of done</h3>
-    <p>The ring stays on the object for 2 minutes of moving it around.</p>
-
-    <div class="note"><strong>Risk to watch:</strong> the projector or camera gets bumped. Mark their positions with tape, and re-run <code>calibrate_desk.py</code> after any move. Second risk: a hand over a marker hides it from the camera &mdash; the ring should hold for a moment instead of vanishing, the same way the hand dot rides out a dropped frame.</div>
+    <p>The outline stays on the object for 2 minutes of moving it around, with the projector on.</p>
+    <div class="note">Risk to watch: the projector or camera gets bumped. Mark their positions with tape, and re-run <code>calibrate_desk.py</code> after any move. On the arm, that includes the arm moving: the camera has to go back to the same position, or calibrate again. Second risk: shadows from a body leaning over the desk.</div>
   </section>
 
   <section id="actual">
     <h2>What actually happened</h2>
-    <div class="fill">[Write here after testing: what worked, what broke, bugs you hit and how you fixed them, anything that took longer than expected.]</div>
+    <p><strong>16–20 November.</strong> Object finding was built with background subtraction instead of markers (see the note at the top). <code>bridge/object_tracker.py</code> photographs the empty desk, finds what changed, cuts out the hand and arm using MediaPipe's landmarks, and gives each object that sits still for half a second a number. The number stays with it while it moves and comes back if it is put down again within 15 seconds (matched by size and colour). It runs inside the hand tracker's camera loop, only on the new <strong>Desk</strong> screen, so the clock, timer and stopwatch are untouched.</p>
+    <p>Testing on the real desk turned up a run of problems. To fix them from real frames rather than guesses, a camera view (<code>v</code>; <code>m</code> for the mask; <code>r</code> records 8 seconds) and <code>bridge/replay_clip.py</code> were added.</p>
+    <h3>Bugs hit, and how they were fixed</h3>
+    <table>
+      <tr><th>Problem</th><th>Cause</th><th>Fix</th></tr>
+      <tr><td>Large red areas on plain carpet (about 40% of the picture marked as changed)</td><td>The empty-desk photo was an average of frames, so it was smoother than any live frame</td><td>Grain compensation: about 1% on the recorded clip</td></tr>
+      <tr><td>Shadows flagged as objects</td><td>A shadow changes the picture too</td><td>A pixel that only got darker but kept its colour and grain is treated as a shadow</td></tr>
+      <tr><td>"Everything changed" too often</td><td>The webcam adjusts its own exposure</td><td>The tracker measures and corrects for the exposure change</td></tr>
+      <tr><td>The arm counted as an object</td><td>The arm is a big new shape in the picture</td><td>Blobs touching the edge of the picture are ignored; the hand and an arm strip are cut out</td></tr>
+      <tr><td>Held objects lost, or drawn in the wrong place, or a phantom left behind</td><td>The old full outline was slid along as a guess while fingers covered the object</td><td>Only the visible part is drawn; a fully hidden object isn't drawn (the hand collider stands in) and shows a grey "in hand" label</td></tr>
+      <tr><td>Outlines lagging behind a moving object</td><td>Camera delay, checking every other frame, and at most 10 updates a second</td><td>Half-size picture checked every frame; each object carries a speed and the page slides it forward between updates</td></tr>
+    </table>
+    <h3>Still open</h3>
+    <ul>
+      <li><strong>Body shadows.</strong> A shaded patch of carpet can join onto an object; the merged blob touches the edge and is thrown away, so the object reads "in hand". Needs a shadow-focused recording.</li>
+      <li><strong>Projector on.</strong> Desk has only been tested with the page on the laptop screen. With the projector on, its outlines and balls land on the desk and the camera sees that light as change.</li>
+      <li><strong>Names</strong>, the <strong>mount</strong> (the arm), and the accuracy tests that depend on it.</li>
+      <li>Work since 16 November is not committed to git yet.</li>
+    </ul>
+    <p>The full mid-sprint review is in <code>docs/sprint-reviews/S3.md</code>.</p>
   </section>
 </main>
 </div>

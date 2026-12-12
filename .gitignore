@@ -13,3 +13,7 @@ bridge/models/
 # position, so it belongs to the desk it was measured on, not to the repo.
 # Run "python bridge/calibrate_desk.py" on yours.
 calibration.json
+
+# Camera clips saved with the r key in the camera view, for tuning the object
+# sensor. Several megabytes each, and only useful on the desk they came from.
+recordings/

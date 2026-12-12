@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis Desk — Code tour</title>
+<link rel="stylesheet" href="wiki.css">
+<style>
+  pre.flow { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-x: auto; }
+  .file h3 code { font-size: 16px; }
+  .file .meta { color: var(--muted); font-size: 14px; margin: -4px 0 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <h2>Code tour</h2>
+  <a href="#big-picture">The big picture</a>
+  <a href="#messages">Messages between the parts</a>
+  <a href="#arduino">The Arduino</a>
+  <a href="#bridge">The bridge</a>
+  <a href="#camera">The camera side</a>
+  <a href="#page">The page</a>
+  <a href="#tests">Tests</a>
+  <a href="#other">Everything else</a>
+  <a href="#mismatches">Comments that are out of date</a>
+
+  <h2>All sprints</h2>
+  <a href="index.html">Wiki home</a>
+  <a class="here">Code tour</a>
+  <a href="sprint-0.html">Sprint 0 · Setup and plan</a>
+  <a href="sprint-1.html">Sprint 1 · Buttons and screen</a>
+  <a href="sprint-2.html">Sprint 2 · Hand sensor</a>
+  <a href="sprint-3.html">Sprint 3 · Camera and calibration</a>
+  <a href="sprint-4.html">Sprint 4 · Physics loop</a>
+  <a href="sprint-5.html">Sprint 5 · Polish and proof</a>
+  <a href="sprint-6.html">Sprint 6 · Showcase and reflection</a>
+</nav>
+
+<main>
+  <h1>Code tour</h1>
+  <p class="sub">Jarvis Desk · FocusedAI internship · written 11 December 2026</p>
+
+  <p>This is the Sprint 0 "code tour" step: every file in the project, what it does, and how it connects to the others. The plan has each team member explain one file in 2 minutes. This is a solo project, so this page explains all of them instead. Each section below is about a 2-minute explanation.</p>
+
+  <section id="big-picture">
+    <h2>The big picture</h2>
+    <p>Jarvis Desk has three parts that talk to each other. Each one can run and be tested on its own.</p>
+<pre class="flow">
+ 4 buttons + knob          webcam (Logitech C270)
+        |                         |
+        v                         v
+ [ Arduino Uno ]          [ hand_tracker.py ] ---- MediaPipe finds the hand
+ jarvis_desk.ino          [ object_tracker.py ] -- finds objects (Desk screen only)
+        |                         |
+        |  USB serial             |  desk coordinates (0 to 1)
+        v                         v
+ [ jarvis_bridge.py ]  &lt;-----------+    runs on the laptop
+        |
+        |  Server-Sent Events (/events) and plain HTTP, localhost:8000
+        v
+ [ web/index.html ] + [ web/physics.js ]    runs in the browser, full screen on the projector
+</pre>
+    <p><strong>The rule that holds it together:</strong> the Arduino only reports what happened and does what it is told. The bridge only translates and carries messages. All the deciding — what a button means, what the timer is doing, where the balls go — happens in the page.</p>
+    <p><strong>Desk coordinates.</strong> Every position on the desk is two numbers from 0 to 1: (0, 0) is the top left of the projection and (1, 1) the bottom right. The camera side turns camera pixels into these numbers, and the page turns them back into screen pixels. That is the one coordinate system every sprint shares.</p>
+  </section>
+
+  <section id="messages">
+    <h2>Messages between the parts</h2>
+    <table>
+      <tr><th>From → to</th><th>Message</th><th>Meaning</th></tr>
+      <tr><td>Arduino → bridge</td><td><code>BTN 2</code></td><td>Button 2 was pressed (debounced)</td></tr>
+      <tr><td>Arduino → bridge</td><td><code>KNOB 30</code></td><td>The knob now reads 30 minutes (only sent when it changes)</td></tr>
+      <tr><td>Bridge → Arduino</td><td><code>BEEP</code>, <code>SYNC</code></td><td>Beep the buzzer 3 times; resend the knob value</td></tr>
+      <tr><td>Bridge → page</td><td><code>{"type": "button", "n": 2}</code>, <code>{"type": "knob", "minutes": 30}</code></td><td>The Arduino's lines, turned into JSON</td></tr>
+      <tr><td>Bridge → page</td><td><code>status</code>, <code>hand_status</code>, <code>objects_status</code></td><td>"Arduino connected", camera found or not, object sensor on or off</td></tr>
+      <tr><td>Bridge → page</td><td><code>{"type": "hand", ...}</code></td><td>Where the hand is, plus its outline for the balls to bounce off</td></tr>
+      <tr><td>Bridge → page</td><td><code>{"type": "objects", ...}</code></td><td>Every object's number, outline and speed</td></tr>
+      <tr><td>Bridge → page</td><td><code>recording</code></td><td>A camera clip has started or been saved</td></tr>
+      <tr><td>Page → bridge</td><td><code>POST /beep</code></td><td>The timer hit zero, so beep</td></tr>
+      <tr><td>Page → bridge</td><td><code>POST /objects?on=1</code></td><td>The Desk screen opened, so start looking for objects</td></tr>
+      <tr><td>Page → bridge</td><td><code>POST /record</code>, <code>GET /camera.mjpg</code></td><td>Record an 8-second clip; show the live camera view (v key)</td></tr>
+    </table>
+  </section>
+
+  <section id="arduino">
+    <h2>The Arduino</h2>
+    <div class="file">
+      <h3><code>jarvis_desk/jarvis_desk.ino</code></h3>
+      <p class="meta">Sprint 1 · runs on the Arduino Uno</p>
+      <p>The "hands" of the project. It reads the 4 buttons on pins 2–5 and the knob on A0, and drives the active buzzer on pin 8. The buttons use <code>INPUT_PULLUP</code>, so a press pulls the pin LOW and no resistors are needed.</p>
+      <ul>
+        <li><strong>Debounce:</strong> a button has to stay pressed for <code>DEBOUNCE_MS</code> (30 ms) before it counts, so one press sends exactly one <code>BTN</code> line.</li>
+        <li><strong>Knob:</strong> the 0–1023 reading is mapped to 1–60 minutes. <code>KNOB_HYSTERESIS</code> stops it flickering between two values.</li>
+        <li><strong>Buzzer:</strong> on <code>BEEP</code> it beeps 3 times using <code>millis()</code>, not <code>delay()</code>, so the buttons keep working while it beeps.</li>
+      </ul>
+      <p>It does not know which screen is showing or whether a timer is running. It only reports and obeys.</p>
+    </div>
+  </section>
+
+  <section id="bridge">
+    <h2>The bridge</h2>
+    <div class="file">
+      <h3><code>bridge/jarvis_bridge.py</code></h3>
+      <p class="meta">Sprint 0 onwards · the program you run: <code>python bridge/jarvis_bridge.py</code></p>
+      <p>The translator in the middle. It does three jobs at once:</p>
+      <ul>
+        <li><strong><code>SerialLink</code></strong> reads the Arduino on a background thread. <code>find_port()</code> picks the Arduino out of the COM ports, and <code>parse_line()</code> turns <code>BTN 2</code> into JSON and throws away noise. If the port is busy (the Serial Monitor is open), it says so and keeps retrying.</li>
+        <li><strong><code>Broadcaster</code></strong> pushes every event to every open browser tab through <code>/events</code>. That is Server-Sent Events: one long-held connection the bridge can write to whenever something happens.</li>
+        <li><strong><code>JarvisHandler</code></strong> serves the files in <code>web/</code> and handles the page's requests: <code>/beep</code>, <code>/objects</code>, <code>/record</code> and the camera view.</li>
+      </ul>
+      <p>It also starts the hand tracker (on by default; <code>--no-camera</code> turns it off) and casts the page to the projector (<code>--no-cast</code> skips that). A missing camera, model or calibration only switches the hand dot off. The clock and timer keep running.</p>
+      <p>Handy options: <code>--no-serial</code> (no Arduino, the Sprint 0 demo), <code>--list-ports</code>, <code>--port COM9</code>, <code>--camera 1</code>.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/projector.py</code> and <code>bridge/cast_click.ps1</code></h3>
+      <p class="meta">Sprint 1 · Windows only</p>
+      <p>Gets the page onto the projector with no mouse. The projector is a Miracast dongle ("Hccast-…_mira"). At startup the bridge casts to it (Win+K, then <code>cast_click.ps1</code> clicks the dongle in the Cast panel through UI Automation), switches Windows to "extend", and opens the page in a full-screen kiosk browser on the projector screen. A failed cast never stops the demo: it prints what to click and carries on. On macOS and Linux these functions do nothing and an ordinary browser tab opens instead.</p>
+    </div>
+  </section>
+
+  <section id="camera">
+    <h2>The camera side</h2>
+    <div class="file">
+      <h3><code>bridge/camera.py</code></h3>
+      <p class="meta">Sprint 2</p>
+      <p>Finds the webcam by name. OpenCV only knows cameras by number, and on this PC camera 0 is the Elgato capture card, not the webcam. <code>resolve()</code> turns a name like "C270" into the right number. Run it on its own (<code>python bridge/camera.py</code>) to list every camera.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/desk_geometry.py</code></h3>
+      <p class="meta">Sprint 2 · pure maths, no camera</p>
+      <p>Turns camera pixels into desk coordinates. The camera sees the projection as a wonky four-sided shape. <code>corners_to_homography()</code> builds the 3×3 matrix (a <em>homography</em>) that straightens that shape into the 0-to-1 square, and <code>apply_homography()</code> uses it on one point. It also holds two small helpers:</p>
+      <ul>
+        <li><strong><code>Smoother</code></strong> takes the shiver out of the hand dot (the <code>--smoothing</code> option).</li>
+        <li><strong><code>PresenceGate</code></strong> makes a hand prove itself for 2 frames before the dot appears and be gone for 6 before it vanishes, so one noisy frame never puts up a false dot.</li>
+      </ul>
+      <p>It has no camera code on purpose, so every line can be tested with nothing plugged in.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/calibrate_desk.py</code></h3>
+      <p class="meta">Sprint 2 · <code>python bridge/calibrate_desk.py</code></p>
+      <p>The four-corner calibration tool. With the projector on, you click the corners of the projected page clockwise from its top left (as you read the page at the desk, not as the camera sees it), check the grid it draws back, and press <code>s</code>. That writes <code>calibration.json</code>. <code>--check</code> shows what is saved. Re-run it whenever the camera or projector moves.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/hand_tracker.py</code></h3>
+      <p class="meta">Sprint 2, extended in Sprints 3 and 4</p>
+      <p>The camera loop. The <code>HandTracker</code> class opens the webcam once and, for every frame:</p>
+<pre class="flow">
+frame -&gt; MediaPipe finds 21 hand landmarks
+      -&gt; average 3 palm landmarks = palm centre (pixels)
+      -&gt; homography -&gt; desk coordinates
+      -&gt; Smoother -&gt; PresenceGate
+      -&gt; {"type": "hand", x, y, outline} to the page
+</pre>
+      <ul>
+        <li><code>hand_outline()</code> makes the padded shape around all 21 landmarks that the balls bounce off.</li>
+        <li><code>_track_objects()</code> hands the same frame to the object sensor, but only while the Desk screen is open. Only one program can open the webcam, which is why both sensors share this loop.</li>
+        <li>It also produces the live camera view (<code>latest_view()</code>) and records clips (<code>start_recording()</code>).</li>
+      </ul>
+      <p>On its own: <code>python bridge/hand_tracker.py --preview</code>. The MediaPipe model is a separate download: <code>--where-is-the-model</code> prints the command.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/object_tracker.py</code></h3>
+      <p class="meta">Sprint 3 · the biggest file (about 1,300 lines)</p>
+      <p>Finds whatever is sitting on the desk, with no markers, by <em>background subtraction</em>:</p>
+      <ol>
+        <li><strong><code>BackgroundModel</code></strong> photographs the empty desk. Every later frame is compared with that photo. To tell a shadow from an object, it checks three things: a shadow only gets darker, and keeps the surface's colour and grain. An object replaces the surface, so its grain changes. It also corrects for the webcam changing its own exposure.</li>
+        <li><strong><code>hand_mask()</code></strong> and <strong><code>arm_strip()</code></strong> cut out the hand and arm, using the landmarks MediaPipe already found.</li>
+        <li><strong><code>find_blobs()</code></strong> turns what is left into blobs. It throws away blobs that are too small or too thin, or that touch the edge of the picture (an arm always comes in from the edge).</li>
+        <li><strong><code>ObjectTracker</code></strong> gives each blob that sits still for 0.5 s a number and keeps that number as it moves. It works out each object's speed (for pushing balls), shows only the visible part of an object in your hand, and gives an object its old number back if it is put down again within 15 seconds (matched by size and colour).</li>
+        <li><strong><code>ObjectDetector</code></strong> ties it together. It works on a 320-pixel-wide copy of the frame, which is about 4 times cheaper and loses almost nothing.</li>
+      </ol>
+      <p>The tuning numbers are at the top of the file (<code>DIFF_THRESHOLD</code>, <code>MIN_AREA</code>, <code>APPEAR_SECONDS</code> and so on). On its own: <code>python bridge/object_tracker.py --preview</code>.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/replay_clip.py</code></h3>
+      <p class="meta">Sprint 3 · tuning tool</p>
+      <p>Plays a recorded clip from <code>recordings/</code> back through the object sensor, frame by frame, with the same empty-desk photo and hand positions. That lets you try a change on a real problem moment without being at the desk. <code>--print</code> prints a line per frame and <code>--save</code> writes the annotated frames to a folder.</p>
+    </div>
+  </section>
+
+  <section id="page">
+    <h2>The page</h2>
+    <div class="file">
+      <h3><code>web/index.html</code></h3>
+      <p class="meta">Sprint 0 onwards · one self-contained file, shown full screen on the projector</p>
+      <p>The brain and the face. It keeps all the state and makes every decision.</p>
+      <ul>
+        <li><strong>Screens:</strong> Home (clock), Timer, Stopwatch and Desk. <code>pressButton(n)</code> decides what each button means on each screen. Button 1 always moves to the next screen.</li>
+        <li><strong>Timer and stopwatch:</strong> counted from the laptop's clock. When the timer hits zero it flashes, says "Time's up" and calls <code>POST /beep</code>. Button 4 speaks the time (<code>sayTheTime()</code>).</li>
+        <li><strong>Desk layer:</strong> a canvas over the screens that draws the hand dot, the hand outline, object outlines and balls (<code>drawDeskLayer()</code>). <code>objectsNow()</code> slides each outline forward at its speed between camera updates, so outlines keep up with the real object.</li>
+        <li><strong>Connection:</strong> <code>connectToBridge()</code> listens on <code>/events</code> and routes each message type.</li>
+        <li><strong>Keyboard stand-ins:</strong> keys 1–4 are the buttons and ↑/↓ the knob, so everything works with no hardware. On Desk: <code>b</code> adds a ball, <code>h</code> is a mouse hand, <code>c</code> re-photographs the empty desk, <code>v</code> opens the camera view, <code>m</code> shows the mask and <code>r</code> records.</li>
+      </ul>
+      <p>The bottom legend doubles as the "how to use" card.</p>
+    </div>
+
+    <div class="file">
+      <h3><code>web/physics.js</code></h3>
+      <p class="meta">Sprint 4 · maths only, never draws</p>
+      <p>Moves the balls of light. Distances are in <em>desk heights</em> (the desk is 1 tall and about 1.78 wide), so balls stay round. Each frame, <code>step()</code> cuts the time into slices of 1/240 s, so a fast ball cannot jump through a thin object, and then bounces balls off the edges, each other, and every object outline. A ball hit by a moving object takes on its speed, which is what makes a slid mug push it. The hand is just one more outline.</p>
+      <p>The knobs to tune are at the top: <code>BALL_RADIUS</code>, <code>WALL_BOUNCE</code>, <code>OBJECT_BOUNCE</code>, <code>BALL_BOUNCE</code>, <code>FRICTION</code>, <code>LAUNCH_SPEED</code>, <code>MAX_BALLS</code> (20), <code>MAX_SPEED</code>. Because it never touches the page, the same file runs in the browser and in Node for the tests.</p>
+    </div>
+  </section>
+
+  <section id="tests">
+    <h2>Tests</h2>
+    <p>Run both suites after every change: <code>python -m pytest tests</code> (209 tests at last run) and <code>node tests/test_physics.js</code> (25 tests). The tests moved from <code>unittest</code> to <code>pytest</code> on 16 November because <code>unittest discover</code> silently skipped the camera tests.</p>
+    <table>
+      <tr><th>File</th><th>Tests</th><th>What it checks</th></tr>
+      <tr><td><code>test_bridge.py</code></td><td>22</td><td>Parsing Arduino lines, picking the port, the HTTP routes</td></tr>
+      <tr><td><code>test_projector.py</code></td><td>16</td><td>Picking the projector screen and dongle, the kiosk command</td></tr>
+      <tr><td><code>test_camera.py</code></td><td>7</td><td>Finding the camera by name or number</td></tr>
+      <tr><td><code>test_desk_geometry.py</code></td><td>24</td><td>The homography, Smoother and PresenceGate</td></tr>
+      <tr><td><code>test_hand_tracker.py</code></td><td>18</td><td>The camera loop with a fake camera: a hand leaving, a dropped frame, sliding off the edge</td></tr>
+      <tr><td><code>test_object_tracker.py</code></td><td>91</td><td>Shadows, exposure changes, held and hidden objects, numbering, speed</td></tr>
+      <tr><td><code>test_desk_objects.py</code></td><td>31</td><td>The object sensor wired into the bridge and the Desk screen</td></tr>
+      <tr><td><code>test_physics.js</code></td><td>25</td><td>Bounces, pushing, speed limits, no tunnelling, no energy gained</td></tr>
+    </table>
+    <p>The pattern all through the project: keep the maths out of the camera loop, so it can be tested with nothing plugged in.</p>
+  </section>
+
+  <section id="other">
+    <h2>Everything else</h2>
+    <table>
+      <tr><th>Path</th><th>What it is</th></tr>
+      <tr><td><code>calibration.json</code></td><td>Where the camera sees the projection. True for one camera in one position, so it is not in git.</td></tr>
+      <tr><td><code>bridge/models/</code></td><td>The MediaPipe hand model (7.8 MB download, not in git).</td></tr>
+      <tr><td><code>recordings/</code></td><td>8-second camera clips from the <code>r</code> key, for <code>replay_clip.py</code>. Not in git.</td></tr>
+      <tr><td><code>cad/</code></td><td>The button case (<code>Case.blend</code>, <code>case_base.stl</code>, <code>case_panel.stl</code>), fit-test coupons for the button, buzzer, LED and knob, and <code>dimensions.md</code>.</td></tr>
+      <tr><td><code>wiki/</code></td><td>This wiki: one page per sprint, plus this tour.</td></tr>
+      <tr><td><code>docs/sprint-reviews/</code></td><td>One review per sprint, in the plan's template.</td></tr>
+      <tr><td><code>README.md</code></td><td>Setup, running, wiring, troubleshooting. The place to start.</td></tr>
+      <tr><td><code>requirements.txt</code></td><td>Python packages: pyserial, mediapipe, opencv-python, pygrabber, pyttsx3, pytest.</td></tr>
+      <tr><td><code>index.html</code> (root)</td><td>Only forwards to <code>wiki/index.html</code>.</td></tr>
+    </table>
+    <p>One difference from the plan's paths: the sketch is in <code>jarvis_desk/</code>, not <code>arduino/jarvis_desk/</code>.</p>
+  </section>
+
+  <section id="mismatches">
+    <h2>Comments that are out of date</h2>
+    <p>Found while writing this tour. They belong on the Sprint 5 "docs match the code" list:</p>
+    <ul>
+      <li>The top of <code>bridge/object_tracker.py</code> still says it is "NOT wired into the bridge yet". It is: it runs inside <code>hand_tracker.py</code> on the Desk screen.</li>
+      <li>The top of <code>web/physics.js</code> still says "hands do nothing". Hands push balls now.</li>
+      <li><code>hand_tracker.py</code>'s header shows <code>--camera 0</code> as the way to run it. The camera is now on by default and found by name.</li>
+    </ul>
+  </section>
+</main>
+</div>
+</body>
+</html>

@@ -17,6 +17,7 @@
 
   <h2>All sprints</h2>
   <a href="index.html">Wiki home</a>
+  <a href="code-tour.html">Code tour</a>
   <a href="sprint-0.html">Sprint 0 · Setup and plan</a>
   <a class="here">Sprint 1 · Buttons and screen</a>
   <a href="sprint-2.html">Sprint 2 · Hand sensor</a>
@@ -36,8 +37,9 @@
       <dt>Goal</dt><dd>The four buttons and the knob control the projector screen from real hardware.</dd>
       <dt>Demo</dt><dd>From the physical buttons, show the clock, start the timer, set the minutes with the knob, and say the time out loud.</dd>
       <dt>Weeks</dt><dd>Weeks 2 and 3</dd>
-      <dt>Dates</dt><dd>[start date] – [end date]</dd>
-      <dt>Status</dt><dd><span class="status todo">In progress</span></dd>
+      <dt>Dates</dt><dd>23 October 2026 – paused</dd>
+      <dt>Status</dt><dd><span class="status todo">Paused — waiting on mounting and wiring</span></dd>
+      <dt>Review</dt><dd><a href="../docs/sprint-reviews/S1.md"><code>docs/sprint-reviews/S1.md</code></a></dd>
     </dl>
 
     <h3>User stories</h3>
@@ -47,7 +49,7 @@
       <li>As a user, I press button 2 to start and pause, and button 3 to reset.</li>
     </ul>
 
-    <p>[Optional notes: anything changed from the plan and why.]</p>
+    <div class="note"><strong>Paused.</strong> All the software is done (days 1–6). What is left is physical: mounting the buttons and knob, the finished wiring, and the tests with a new person. Those wait until the parts and time are there. Sprint 2 was started anyway, which breaks the "don't start the next sprint until the demo passes" rule; the reason is that nothing left here is software.</div>
 
     <table>
       <tr><th>Day</th><th>Step</th><th>Done when</th><th>Status</th></tr>
@@ -69,14 +71,14 @@
     <p>These come straight from the sprint's demo checklist. Each one is a thing you do and a thing you should see.</p>
     <table>
       <tr><th>ID</th><th>Test</th><th>How to run</th><th>Expected</th><th>Result</th></tr>
-      <tr><td>T1</td><td>Bridge sees the Arduino</td><td><code>python bridge/jarvis_bridge.py</code></td><td>Top right says "Arduino connected"; clock shows on the projector</td><td>[pass/fail]</td></tr>
+      <tr><td>T1</td><td>Bridge sees the Arduino</td><td><code>python bridge/jarvis_bridge.py</code></td><td>Top right says "Arduino connected"; clock shows on the projector</td><td>Pass</td></tr>
       <tr><td>T2</td><td>Button 1 cycles the screens</td><td>Press button 1 three times</td><td>Home → Timer → Stopwatch → Home</td><td>[pass/fail]</td></tr>
       <tr><td>T3</td><td>Knob sets the minutes</td><td>Turn the knob from one end to the other</td><td>Minutes read 1 at one end and 60 at the other, smoothly between</td><td>[pass/fail]</td></tr>
       <tr><td>T4</td><td>Start and pause</td><td>Press button 2, then button 2 again</td><td>Timer starts counting, then freezes</td><td>[pass/fail]</td></tr>
       <tr><td>T5</td><td>Reset</td><td>Press button 3 while the timer is paused</td><td>Timer returns to the minutes set by the knob</td><td>[pass/fail]</td></tr>
       <tr><td>T6</td><td>Speak the time</td><td>Press button 4</td><td>The current time is spoken out loud</td><td>[pass/fail]</td></tr>
       <tr><td>T7</td><td>Timer beeps at zero</td><td>Set 1 minute, press button 2, wait</td><td>Beeps when it reaches zero</td><td>[pass/fail]</td></tr>
-      <tr><td>T8</td><td>Debounce</td><td>Press each button 20 times in a row</td><td>Exactly 20 presses register, no doubles, no misses</td><td>[pass/fail]</td></tr>
+      <tr><td>T8</td><td>Debounce</td><td>Press each button 20 times in a row</td><td>Exactly 20 presses register, no doubles, no misses</td><td>Pass</td></tr>
       <tr><td>T9</td><td>Repeatability</td><td>Run T1 to T7 three times in a row</td><td>All pass each time, no errors in the bridge window</td><td>[pass/fail]</td></tr>
       <tr><td>T10</td><td>New person can use it</td><td>Hand it to a classmate with only the "how to use" card</td><td>They set a timer without being told how</td><td>[pass/fail]</td></tr>
     </table>
@@ -105,7 +107,21 @@
 
   <section id="actual">
     <h2>What actually happened</h2>
-    <div class="fill">[Write here after testing: what worked, what broke, bugs you hit and how you fixed them, anything that took longer than expected.]</div>
+    <p><strong>Working:</strong> the four buttons (pins 2–5, <code>INPUT_PULLUP</code>, no resistors), the knob on A0 and the active buzzer on pin 8 are wired, <code>jarvis_desk.ino</code> is uploaded, and the page says "Arduino connected". Screen change, start, pause, reset and speak were tested through the real Arduino, and the debounce is set at 30 ms. Casting to the projector was automated (<code>bridge/projector.py</code>), so the page opens full screen on the Miracast dongle by itself.</p>
+    <h3>Bugs hit, and how they were fixed</h3>
+    <table>
+      <tr><th>Problem</th><th>Cause</th><th>Fix</th></tr>
+      <tr><td>"Could not use COM9", again and again</td><td>Another program held the port: the Serial Monitor, the VS Code monitor or a second bridge</td><td>Close them before starting the bridge. The bridge now says so and keeps retrying. On the setup card.</td></tr>
+      <tr><td>No breadboard for a while</td><td>It was borrowed</td><td>Faked presses with a jumper wire from GND to pins 2–5, and used keys 1–4 and the arrow keys on the page</td></tr>
+      <tr><td>Buzzer wired wrong in the first EasyEDA schematic</td><td>It went across the power rails instead of to a digital pin</td><td>Caught before building: + to pin 8, − to GND</td></tr>
+      <tr><td>Getting the page onto the projector</td><td>Connection problems and camera lag</td><td>Tried HDMI, then automated casting to the Miracast dongle</td></tr>
+    </table>
+    <h3>Still to do</h3>
+    <ul>
+      <li>Day 7: mount the buttons and knob. The case is designed (<code>cad/Case.blend</code>, <code>case_base.stl</code>, <code>case_panel.stl</code>) with fit-test coupons, but not assembled.</li>
+      <li>Wiring off the breadboard: soldered jumper ends, header pins glued into blocks, one ground wire daisy-chained through every part, and possibly the buzzer moved from pin 8 to pin 6 so every signal pin sits in one header block.</li>
+      <li>Days 8–10: test with someone new, add the "how to use" card, and run the checklist 3 times in a row.</li>
+    </ul>
   </section>
 </main>
 </div>

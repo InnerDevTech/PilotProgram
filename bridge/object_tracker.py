@@ -53,6 +53,11 @@ else:
 # ObjectDetector scales them if the camera runs at another size.
 REFERENCE_WIDTH = 640
 
+# Objects are looked for in a smaller copy of each frame, this many pixels
+# wide. Objects are big, so little is lost, and it is about four times
+# quicker - quick enough to keep up with a mug being slid. 0 = full size.
+WORK_WIDTH = 320
+
 # How different a pixel has to be from the empty desk (0 to 255) to count.
 # Too low and shadows become objects; too high and a pale object on a pale
 # desk is missed. This is the first knob to turn.
@@ -76,6 +81,26 @@ HIGHLIGHT_BRIGHTEST = 1.25
 COLOUR_TOLERANCE = 0.035
 TEXTURE_TOLERANCE = 0.05
 
+# THE WEBCAM'S OWN ADJUSTMENTS. The C270 keeps re-choosing its exposure and
+# colour balance: an arm or a dark object comes into view and the whole
+# picture brightens by a third. Compared with the empty-desk photo, that is
+# "everything changed". So before comparing, the whole frame is scaled back:
+# the typical (median) change across the picture is the camera's doing,
+# since objects and hands never cover most of it. Up to MAX_EXPOSURE_GAIN
+# times brighter or darker is undone. Set EXPOSURE_COMPENSATION = False to
+# see what it was like without.
+EXPOSURE_COMPENSATION = True
+MAX_EXPOSURE_GAIN = 2.0
+
+# The same goes for the GRAIN of the surface. Every live frame is grainier
+# than the empty-desk photo - that photo averages 30 frames, which smooths
+# the camera's noise away - and when the camera darkens itself it turns its
+# gain up and the noise grows. On carpet that made most of the desk look
+# "changed" the moment a hand came in. So the typical change in grain across
+# the picture is divided out too, and only places whose texture changed
+# differently from everywhere else count.
+TEXTURE_COMPENSATION = True
+
 # Texture is measured as contrast (how much pixels vary, divided by how bright
 # they are) inside a square this many pixels across.
 TEXTURE_WINDOW = 11
@@ -89,6 +114,12 @@ MIN_AREA = 900
 # thickness is worked out as 2 x area / outline length, which is the width
 # for a long strip and about the diameter for a round thing.)
 MIN_THICKNESS = 14
+
+# ARMS. The hand is cut out of the picture, and so is a strip from the wrist
+# out towards the arm, ARM_WIDTH times as wide as the palm. Without it, an
+# object held in the hand joins up with the arm, the arm touches the edge of
+# the picture, and the object is thrown away with it.
+ARM_WIDTH = 1.6
 
 # How far past the hand's outline to cut. Bigger hides more of the wrist and
 # the hand's shadow, but also hides more of an object the hand is touching.
@@ -109,6 +140,35 @@ VANISH_SECONDS = 1.0
 
 # A blob this close to where an object was last frame IS that object.
 MAX_JUMP = 90
+
+# MOVING OBJECTS. Each object's speed is worked out from frame to frame and
+# smoothed over about VELOCITY_SMOOTHING seconds, so one jittery frame does
+# not fling a ball. Slower than STILL_SPEED (pixels a second) counts as still.
+VELOCITY_SMOOTHING = 0.08
+STILL_SPEED = 20
+
+# HELD OBJECTS. A hand counts as "over" an object when it is within
+# NEAR_HAND times the hand padding of it - the part of a held object that is
+# still visible sits just outside the fingers.
+#
+# What is shown for a held object is only what the camera can actually see:
+# the part peeking out of the fingers, or nothing at all when it is hidden
+# completely - the hand is a collider itself, so it stands in for the object.
+# Guessing at the hidden part (an earlier version kept the whole outline and
+# slid it along) drifted, and could not know when the object turned.
+#
+# Bits next to a hand too small to be an object on their own still count as
+# the visible part of an object already being followed, down to SCRAP_AREA
+# of the smallest object size.
+NEAR_HAND = 1.0
+PARTLY_HIDDEN = 0.7
+SCRAP_AREA = 0.25
+
+# An object that went away and comes back within QUICK_RETURN_SECONDS (picked
+# up and put down, or carried) is trusted after QUICK_RETURN_APPEAR seconds,
+# even while it is still moving, instead of waiting to sit still.
+QUICK_RETURN_SECONDS = 3
+QUICK_RETURN_APPEAR = 0.1
 
 # Picking an object up and putting it down somewhere else makes it vanish
 # and reappear, which on its own would give it a new number. So an object
@@ -132,16 +192,22 @@ WARMUP_FRAMES = 30
 
 # ------------------------------------------------------------- empty desk --
 
-def _soften(frame):
+def _odd(n):
+    """The nearest odd whole number, at least 3: OpenCV brush sizes must be odd."""
+    n = max(3, int(round(n)))
+    return n if n % 2 else n + 1
+
+
+def _soften(frame, size=5):
     """Blur a frame slightly, so single noisy pixels do not count as change."""
-    return cv2.GaussianBlur(frame, (5, 5), 0).astype(np.float32)
+    return cv2.GaussianBlur(frame, (size, size), 0).astype(np.float32)
 
 
 def _grey(frame):
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
 
 
-def _contrast(grey):
+def _contrast(grey, window=TEXTURE_WINDOW):
     """How grainy the picture is around each pixel.
 
     It is the spread of brightness in a small window divided by the average
@@ -149,7 +215,7 @@ def _contrast(grey):
     average smaller by the same fraction, so the answer does not change. The
     +16 stops very dark patches, where it is all camera noise, blowing up.
     """
-    window = (TEXTURE_WINDOW, TEXTURE_WINDOW)
+    window = (window, window)
     mean = cv2.blur(grey, window)
     mean_of_squares = cv2.blur(grey * grey, window)
     spread = np.sqrt(np.maximum(mean_of_squares - mean * mean, 0))
@@ -168,9 +234,13 @@ class BackgroundModel:
     slowly turn into objects.
     """
 
-    def __init__(self, capture_frames=BACKGROUND_FRAMES, learn_rate=LEARN_RATE):
+    def __init__(self, capture_frames=BACKGROUND_FRAMES, learn_rate=LEARN_RATE,
+                 scale=1.0):
         self.capture_frames = capture_frames
         self.learn_rate = learn_rate
+        # Brush sizes, shrunk to match a smaller working picture.
+        self.blur = _odd(5 * scale)
+        self.window = _odd(TEXTURE_WINDOW * scale)
         self._background = None     # the empty desk, softened, in colour
         self._sharp = None          # the empty desk, NOT softened, in grey
         self._texture = None        # _contrast() of the empty desk
@@ -180,6 +250,11 @@ class BackgroundModel:
         # From the last changed(): white where brightness is near what it
         # was, so it is safe to learn there. A shadow is not.
         self.steady = None
+        # From the last changed(): how much brighter the camera made each of
+        # blue, green and red than in the empty-desk photo (1 = no change),
+        # and how much grainier the picture is than the photo.
+        self.gain = (1.0, 1.0, 1.0)
+        self.texture_gain = 1.0
 
     @property
     def ready(self):
@@ -192,7 +267,7 @@ class BackgroundModel:
 
     def feed(self, frame):
         """Add one frame of the empty desk. True once enough have arrived."""
-        soft, sharp = _soften(frame), _grey(frame)
+        soft, sharp = _soften(frame, self.blur), _grey(frame)
         if self._sums is None:
             self._sums = [soft, sharp]
         else:
@@ -205,7 +280,7 @@ class BackgroundModel:
 
         self._background = self._sums[0] / self._count
         self._sharp = self._sums[1] / self._count
-        self._texture = _contrast(self._sharp)
+        self._texture = _contrast(self._sharp, self.window)
         self._sums = None
         self.capturing = False
         return True
@@ -216,12 +291,24 @@ class BackgroundModel:
         The biggest of the blue, green and red differences is used, so a red
         mug on a grey desk of the same brightness still shows up.
         """
-        gap = cv2.absdiff(_soften(frame), self._background)
+        gap = cv2.absdiff(_soften(frame, self.blur), self._background)
         return gap.max(axis=2).astype(np.uint8)
 
     def texture_change(self, frame):
-        """How much the grain of the surface has changed at each pixel."""
-        return cv2.absdiff(_contrast(_grey(frame)), self._texture)
+        """How much the grain of the surface has changed at each pixel.
+
+        With TEXTURE_COMPENSATION, measured against the picture as a whole:
+        the typical (median) change in grain is the camera's doing.
+        """
+        now = _contrast(_grey(frame), self.window)
+        if TEXTURE_COMPENSATION:
+            then = self._texture[::4, ::4]
+            usable = then > 0.01
+            if usable.sum() >= 50:
+                ratio = float(np.median(now[::4, ::4][usable] / then[usable]))
+                self.texture_gain = min(max(ratio, 0.5), 3.0)
+                now = now / self.texture_gain
+        return cv2.absdiff(now, self._texture)
 
     def changed(self, frame, threshold=DIFF_THRESHOLD):
         """A mask, white where the frame is no longer the empty desk.
@@ -232,8 +319,13 @@ class BackgroundModel:
           * its colour or brightness changed by more than `threshold`, and it
             does not pass the "just the light" test described in the settings.
         """
-        soft = _soften(frame)
+        soft = _soften(frame, self.blur)
         texture_changed = self.texture_change(frame) > TEXTURE_TOLERANCE
+
+        if EXPOSURE_COMPENSATION:
+            gain = self.exposure_gain(soft)
+            soft = soft / gain
+            self.gain = tuple(float(g) for g in gain)
 
         gap = cv2.absdiff(soft, self._background).max(axis=2)
 
@@ -255,6 +347,21 @@ class BackgroundModel:
         different = texture_changed | ((gap > threshold) & ~just_the_light)
         return different.astype(np.uint8) * 255
 
+    def exposure_gain(self, soft):
+        """How much the camera has brightened each colour since the photo.
+
+        The median over a sample of the picture: objects, hands and shadows
+        only cover part of it, so the middle value is the camera's change.
+        Texture needs no help - it is a ratio, so brightness cancels out.
+        """
+        now = soft[::4, ::4].reshape(-1, 3)
+        then = self._background[::4, ::4].reshape(-1, 3)
+        usable = then.min(axis=1) > 12          # near-black is all noise
+        if usable.sum() < 50:
+            return np.ones(3, dtype=np.float32)
+        gain = np.median(now[usable] / then[usable], axis=0)
+        return np.clip(gain, 1 / MAX_EXPOSURE_GAIN, MAX_EXPOSURE_GAIN).astype(np.float32)
+
     def learn(self, frame, allowed):
         """Drift towards this frame, but only where `allowed` is non-zero.
 
@@ -262,11 +369,11 @@ class BackgroundModel:
         desk would slowly be learnt as "empty desk" and its outline would fade.
         """
         if self.learn_rate > 0:
-            cv2.accumulateWeighted(_soften(frame), self._background,
+            cv2.accumulateWeighted(_soften(frame, self.blur), self._background,
                                    self.learn_rate, mask=allowed)
             cv2.accumulateWeighted(_grey(frame), self._sharp,
                                    self.learn_rate, mask=allowed)
-            self._texture = _contrast(self._sharp)
+            self._texture = _contrast(self._sharp, self.window)
 
 
 # ------------------------------------------------------------------ blobs --
@@ -284,28 +391,36 @@ class Blob:
         self.colour = colour
 
 
-def clean_mask(mask):
+def clean_mask(mask, scale=1.0):
     """Tidy a raw changed-pixels mask into solid shapes.
 
     "Open" removes specks smaller than the brush; "close" fills the holes and
     gaps inside an object, so a mug is one blob and not a rim and a handle.
+    `scale` shrinks the brushes for a smaller working picture.
     """
-    small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    large = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_odd(5 * scale),) * 2)
+    large = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_odd(11 * scale),) * 2)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, small)
     return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, large)
+
+
+# MediaPipe's numbering of the 21 hand landmarks, for the ones used here.
+WRIST, INDEX_KNUCKLE, MIDDLE_KNUCKLE, PINKY_KNUCKLE = 0, 5, 9, 17
+PALM_POINTS = (0, 5, 9, 13, 17)          # wrist and the four knuckles
 
 
 def hand_mask(shape, hands, padding=HAND_PADDING):
     """A mask that is white over every hand, plus `padding` pixels all round.
 
     `hands` is a list of hands; each hand is a list of (x, y) camera pixels,
-    one per MediaPipe landmark.
+    one per MediaPipe landmark. With all 21 landmarks, the arm is cut out
+    too - see arm_strip().
     """
     mask = np.zeros(shape[:2], dtype=np.uint8)
     for points in hands:
         hull = cv2.convexHull(np.array(points, dtype=np.int32))
         cv2.fillConvexPoly(mask, hull, 255)
+        arm_strip(mask, points)
 
     if hands and padding > 0:
         size = 2 * int(padding) + 1
@@ -314,7 +429,38 @@ def hand_mask(shape, hands, padding=HAND_PADDING):
     return mask
 
 
-def find_blobs(mask, min_area=MIN_AREA, min_thickness=MIN_THICKNESS, frame=None):
+def arm_strip(mask, points, width=ARM_WIDTH):
+    """Paint the arm onto `mask`: a thick line from the wrist out of the picture.
+
+    The arm goes the opposite way to the fingers, so the line runs from the
+    middle knuckle through the wrist and on past the edge. It is `width`
+    times as thick as the palm (index knuckle to pinky knuckle), which is
+    about as wide as a forearm seen from above, with a little to spare.
+
+    Nothing happens without all 21 landmarks: there is no wrist to go by.
+    """
+    if len(points) < 21:
+        return
+
+    wrist = np.array(points[WRIST], dtype=float)
+    knuckle = np.array(points[MIDDLE_KNUCKLE], dtype=float)
+    direction = wrist - knuckle
+    length = float(np.hypot(*direction))
+    if length < 1:
+        return
+    direction /= length
+
+    palm = float(np.hypot(*(np.array(points[INDEX_KNUCKLE], dtype=float) -
+                            np.array(points[PINKY_KNUCKLE], dtype=float))))
+    thickness = max(4, int(round(palm * width)))
+
+    far = wrist + direction * (mask.shape[0] + mask.shape[1])   # well off the picture
+    cv2.line(mask, (int(wrist[0]), int(wrist[1])), (int(far[0]), int(far[1])),
+             255, thickness)
+
+
+def find_blobs(mask, min_area=MIN_AREA, min_thickness=MIN_THICKNESS, frame=None,
+               rejects=None):
     """Every blob in the mask that could be an object.
 
     Two kinds are thrown away: blobs that are too small, and blobs that touch
@@ -323,22 +469,32 @@ def find_blobs(mask, min_area=MIN_AREA, min_thickness=MIN_THICKNESS, frame=None)
     (The cost: an object poking out of the camera's view is ignored too.)
     Too-thin blobs go as well - see MIN_THICKNESS.
 
-    With `frame` given, each blob also gets its average colour.
+    With `frame` given, each blob also gets its average colour. With a
+    `rejects` list given, each blob thrown away is added to it as
+    (outline, reason), so the camera view can show why.
     """
     height, width = mask.shape[:2]
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     blobs = []
+    def reject(reason):
+        if rejects is not None:
+            rejects.append((contour.reshape(-1, 2), reason))
+
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < min_area:
+            if area >= min_area * SCRAP_AREA:  # tiny specks are not worth showing
+                reject("too small")
             continue
 
         x, y, w, h = cv2.boundingRect(contour)
         if x <= 0 or y <= 0 or x + w >= width or y + h >= height:
+            reject("touches the edge")
             continue
 
         if 2 * area / max(cv2.arcLength(contour, True), 1) < min_thickness:
+            reject("too thin")
             continue
 
         colour = None
@@ -370,8 +526,25 @@ class TrackedObject:
         self.contour = blob.contour
         self.colour = blob.colour
         self.last_seen = now
+        self.vx = 0.0                   # camera pixels a second, smoothed
+        self.vy = 0.0
+        self.first_seen = now
         self._still_since = now
         self._still_at = blob.centre
+        self._quick = None              # a lookalike that just went, if any
+        self.carried = False            # held: in a hand, moving with it
+        self.hidden = False             # held and completely out of sight
+        self.whole_area = None          # its size when last seen with no hand near
+        self._sliver = None             # centre of the still-visible part, when partly hidden
+
+    @property
+    def velocity(self):
+        """(vx, vy), or (0, 0) when it is slower than STILL_SPEED."""
+        if math.hypot(self.vx, self.vy) < self._still_speed:
+            return 0.0, 0.0
+        return self.vx, self.vy
+
+    _still_speed = STILL_SPEED
 
 
 def _distance(a, b):
@@ -392,17 +565,21 @@ class ObjectTracker:
         made the mug go away;
       * an object that does go is remembered for `remember_seconds`, and a
         new object that looks like it (same size and colour) gets its old
-        number back - that is a mug picked up and put down somewhere else.
+        number back - that is a mug picked up and put down somewhere else;
+      * an object hidden under a hand moves WITH the hand (`hand_motion`),
+        because a small thing picked up right into the hand is still there.
+        When something that looks like it shows up again, that is it.
     """
 
     def __init__(self, appear_seconds=APPEAR_SECONDS, vanish_seconds=VANISH_SECONDS,
                  max_jump=MAX_JUMP, still_distance=STILL_DISTANCE,
-                 remember_seconds=REMEMBER_SECONDS):
+                 remember_seconds=REMEMBER_SECONDS, still_speed=STILL_SPEED):
         self.appear_seconds = appear_seconds
         self.vanish_seconds = vanish_seconds
         self.max_jump = max_jump
         self.still_distance = still_distance
         self.remember_seconds = remember_seconds
+        self.still_speed = still_speed
         self._objects = []
         self._gone = []           # (time it went, the object), newest last
         self._next_id = 1
@@ -412,11 +589,20 @@ class ObjectTracker:
         self._objects = []
         self._gone = []
 
-    def update(self, blobs, now, hands=None):
+    def update(self, blobs, now, hands=None, mask_scale=1.0, hand_motion=None,
+               scraps=()):
         """Feed in this frame's blobs. Returns the confirmed objects.
 
         `hands` is the hand mask for this frame, or None for "no hands".
+        `mask_scale` is how much smaller that mask is than the blobs' pixels.
+        `hand_motion` is (dx, dy, dt): how far the hand moved since the last
+        frame, in the blobs' pixels, and over how many seconds - or None.
+        `scraps` are bits next to a hand too small to count as objects; they
+        can only be the visible part of an object already being followed.
+        Returns the confirmed objects, hidden ones included (see .hidden).
         """
+        self.used_scraps = []
+        self._hands, self._mask_scale, self._hand_motion = hands, mask_scale, hand_motion
         # Pair each object with its nearest blob, closest pairs first.
         pairs = sorted(
             (_distance(obj.centre, blob.centre), o, b)
@@ -434,11 +620,38 @@ class ObjectTracker:
             matched_blobs.add(b)
             self._see(self._objects[o], blobs[b], now)
 
+        # A held object with nothing big enough showing may still be peeking
+        # out of the fingers as a scrap: the nearest scrap is that.
+        free = list(scraps)
+        for o, obj in enumerate(self._objects):
+            if o in matched_objects or not obj.confirmed or not free:
+                continue
+            if not _covered(obj, hands, mask_scale):
+                continue
+            nearest = min(free, key=lambda scrap: _distance(scrap.centre, obj.centre))
+            if _distance(nearest.centre, obj.centre) <= self.max_jump:
+                free.remove(nearest)
+                self.used_scraps.append(nearest)
+                matched_objects.add(o)
+                self._see(obj, nearest, now)
+
         kept = []
         for o, obj in enumerate(self._objects):
             if o not in matched_objects:
-                if obj.confirmed and _covered(obj, hands):
-                    obj.last_seen = now       # under a hand: hold it
+                # Not seen this frame, so not known to be moving...
+                obj.vx = obj.vy = 0.0
+                obj.carried = False
+                if obj.confirmed and _covered(obj, hands, mask_scale):
+                    # ...unless a hand is over it: then it is in the hand, or
+                    # under it. Either way it is still there - out of sight,
+                    # so not shown, but followed along with the palm so it
+                    # gets its number back when it is put down.
+                    obj.last_seen = now
+                    obj.carried = True
+                    obj.hidden = True
+                    obj._sliver = None
+                    if hand_motion is not None:
+                        _move_with_hand(obj, hand_motion)
                 # A blob that never became an object gets no second chances.
                 patience = self.vanish_seconds if obj.confirmed else 0.0
                 if now - obj.last_seen > patience:
@@ -450,9 +663,27 @@ class ObjectTracker:
         self._gone = [(when, obj) for when, obj in self._gone
                       if now - when <= self.remember_seconds]
 
+        # Something carried in a hand turning up again - put down, or the
+        # hand opened - may be a long way from where the hand took it, so
+        # match it by its looks instead of by distance.
+        for b, blob in enumerate(blobs):
+            if b in matched_blobs:
+                continue
+            for obj in kept:
+                if obj.carried and _looks_alike(blob, obj):
+                    self._see(obj, blob, now)
+                    obj.vx = obj.vy = 0.0      # it jumped; that was not a speed
+                    obj.carried = False
+                    obj.hidden = False
+                    matched_blobs.add(b)
+                    break
+
         for b, blob in enumerate(blobs):
             if b not in matched_blobs:
-                kept.append(TrackedObject(blob, now))
+                new = TrackedObject(blob, now)
+                new._still_speed = self.still_speed
+                new._quick = self._quick_match(new, now)
+                kept.append(new)
 
         self._objects = kept
         return self.objects()
@@ -461,6 +692,41 @@ class ObjectTracker:
         return [obj for obj in self._objects if obj.confirmed]
 
     def _see(self, obj, blob, now):
+        hands = getattr(self, "_hands", None)
+        scale = getattr(self, "_mask_scale", 1.0)
+        near = hands is not None and _covered(blob, hands, scale)
+
+        # Partly hidden by fingers: show just the part still showing, where it
+        # is. Its size on record stays the whole size, so it is still known
+        # by its looks when it is put down and seen whole again.
+        if (obj.confirmed and near and obj.whole_area
+                and blob.area < PARTLY_HIDDEN * obj.whole_area):
+            dt = now - obj.last_seen
+            if obj._sliver is not None and dt > 0:
+                blend = 1 - math.exp(-dt / VELOCITY_SMOOTHING)
+                obj.vx += blend * ((blob.centre[0] - obj._sliver[0]) / dt - obj.vx)
+                obj.vy += blend * ((blob.centre[1] - obj._sliver[1]) / dt - obj.vy)
+            obj._sliver = blob.centre
+            obj.centre = blob.centre
+            obj.contour = blob.contour
+            obj.last_seen = now
+            obj.carried = True
+            obj.hidden = False
+            return
+
+        obj._sliver = None
+        obj.hidden = False
+        if not near:
+            obj.whole_area = blob.area
+            obj.carried = False
+
+        dt = now - obj.last_seen
+        if dt > 0:
+            # Smooth the speed: move part of the way towards this frame's.
+            blend = 1 - math.exp(-dt / VELOCITY_SMOOTHING)
+            obj.vx += blend * ((blob.centre[0] - obj.centre[0]) / dt - obj.vx)
+            obj.vy += blend * ((blob.centre[1] - obj.centre[1]) / dt - obj.vy)
+
         obj.centre = blob.centre
         obj.area = blob.area
         obj.contour = blob.contour
@@ -470,6 +736,15 @@ class ObjectTracker:
         if obj.confirmed:
             return
 
+        # Something that just went and looks like this: it is back, so trust
+        # it quickly, moving or not, and give it its old number.
+        if obj._quick is not None and now - obj.first_seen >= QUICK_RETURN_APPEAR:
+            if obj._quick in [entry for _, entry in self._gone]:
+                obj.confirmed = True
+                obj.id = obj._quick.id
+                self._gone = [(when, g) for when, g in self._gone if g is not obj._quick]
+                return
+
         if _distance(blob.centre, obj._still_at) > self.still_distance:
             # Still moving: start the stillness clock again from here.
             obj._still_at = blob.centre
@@ -477,6 +752,20 @@ class ObjectTracker:
         elif now - obj._still_since >= self.appear_seconds:
             obj.confirmed = True
             obj.id = self._number_for(obj)
+
+    def _quick_match(self, obj, now):
+        """A confirmed object that went in the last few seconds and looks like obj."""
+        in_use = {other.id for other in self._objects if other.confirmed}
+        best = None
+        for when, gone in self._gone:
+            if now - when > QUICK_RETURN_SECONDS or gone.id in in_use:
+                continue
+            if not _looks_alike(obj, gone):
+                continue
+            gap = _distance(obj.centre, gone.centre)
+            if best is None or gap < best[0]:
+                best = (gap, gone)
+        return best[1] if best else None
 
     def _number_for(self, obj):
         """An old number if this looks like something that just went, else a new one."""
@@ -497,6 +786,15 @@ class ObjectTracker:
         return number
 
 
+def _move_with_hand(obj, hand_motion):
+    """Slide a carried object along by however far the hand went."""
+    dx, dy, dt = hand_motion
+    obj.centre = (obj.centre[0] + dx, obj.centre[1] + dy)
+    obj.contour = obj.contour + np.array([dx, dy])
+    if dt > 0:
+        obj.vx, obj.vy = dx / dt, dy / dt
+
+
 def _looks_alike(a, b):
     """About the same size, and - when both colours are known - the same colour."""
     small, large = sorted((a.area, b.area))
@@ -508,12 +806,12 @@ def _looks_alike(a, b):
     return True
 
 
-def _covered(obj, hands):
+def _covered(obj, hands, mask_scale=1.0):
     """True when a hand is over any part of the object's last known outline."""
     if hands is None:
         return False
     height, width = hands.shape[:2]
-    points = np.vstack([obj.contour, [obj.centre]]).astype(int)
+    points = (np.vstack([obj.contour, [obj.centre]]) * mask_scale).astype(int)
     xs = np.clip(points[:, 0], 0, width - 1)
     ys = np.clip(points[:, 1], 0, height - 1)
     return bool(hands[ys, xs].any())
@@ -535,21 +833,38 @@ class ObjectDetector:
     the projection count. Without it (None) the whole picture is the desk.
     """
 
-    def __init__(self, frame_size, matrix=None):
+    def __init__(self, frame_size, matrix=None, work_width=WORK_WIDTH):
         self.frame_size = (int(frame_size[0]), int(frame_size[1]))
         self.matrix = matrix
 
-        scale = self.frame_size[0] / REFERENCE_WIDTH
-        self.min_area = MIN_AREA * scale * scale
-        self.min_thickness = MIN_THICKNESS * scale
-        self.hand_padding = HAND_PADDING * scale
-        self.background = BackgroundModel()
-        self.tracker = ObjectTracker(max_jump=MAX_JUMP * scale,
-                                     still_distance=STILL_DISTANCE * scale)
+        # The picture is shrunk by `shrink` before looking at it (1 = not at
+        # all). Settings for the picture are scaled to the SMALL size; the
+        # tracker works in full-size camera pixels, like everything outside.
+        width = self.frame_size[0]
+        self.shrink = work_width / width if 0 < work_width < width else 1.0
+        self.work_size = (max(1, int(round(width * self.shrink))),
+                          max(1, int(round(self.frame_size[1] * self.shrink))))
 
-        # Left over from the last frame, for the preview window to draw.
+        small = self.work_size[0] / REFERENCE_WIDTH
+        self.work_scale = small
+        self.min_area = MIN_AREA * small * small
+        self.min_thickness = MIN_THICKNESS * small
+        self.hand_padding = HAND_PADDING * small
+        self.background = BackgroundModel(scale=small)
+
+        full = width / REFERENCE_WIDTH
+        self.tracker = ObjectTracker(max_jump=MAX_JUMP * full,
+                                     still_distance=STILL_DISTANCE * full,
+                                     still_speed=STILL_SPEED * full)
+
+        # Left over from the last frame, for the camera view to draw. The two
+        # masks are at the small working size; rejects are full-size pixels.
         self.mask = None
+        self.hand_area = None
+        self.rejects = []
+        self.changed_fraction = 0.0
         self.flooded = False
+        self._hand_was = None           # (x, y, time) of the hand last frame
 
     @property
     def ready(self):
@@ -569,34 +884,111 @@ class ObjectDetector:
         if now is None:
             now = time.perf_counter()
 
+        motion = self._hand_motion(hands, now)
+
+        if self.shrink != 1.0:
+            frame = cv2.resize(frame, self.work_size, interpolation=cv2.INTER_AREA)
+            hands = [[(x * self.shrink, y * self.shrink) for x, y in hand]
+                     for hand in hands]
+
         if self.background.capturing:
             self.background.feed(frame)
             return []
         if not self.background.ready:
             return []
 
-        mask = clean_mask(self.background.changed(frame))
+        mask = clean_mask(self.background.changed(frame), self.work_scale)
         hand_area = hand_mask(frame.shape, hands, self.hand_padding)
         mask[hand_area > 0] = 0
         self.mask = mask
+        self.hand_area = hand_area
 
-        self.flooded = cv2.countNonZero(mask) > FLOOD_FRACTION * mask.size
+        self.changed_fraction = cv2.countNonZero(mask) / mask.size
+        self.flooded = self.changed_fraction > FLOOD_FRACTION
+        self.rejects = []
         if self.flooded:
             return []
 
-        blobs = [blob for blob in find_blobs(mask, self.min_area,
-                                             self.min_thickness, frame)
-                 if self._on_desk(blob.centre)]
-        objects = self.tracker.update(blobs, now, hand_area if hands else None)
+        rejects = []
+        found = find_blobs(mask, self.min_area, self.min_thickness, frame, rejects)
+        grow = 1.0 / self.shrink
+        self.rejects = [(outline * grow, reason) for outline, reason in rejects]
+
+        blobs = []
+        for blob in (self._full_size(b) for b in found):
+            if self._on_desk(blob.centre):
+                blobs.append(blob)
+            else:
+                self.rejects.append((blob.contour, "off the desk"))
+
+        # Bits too small or thin to be objects, but right next to a hand:
+        # they may be the visible part of something being held.
+        scraps = []
+        if hands:
+            for outline, reason in rejects:
+                if reason not in ("too small", "too thin"):
+                    continue
+                area = cv2.contourArea(outline.astype(np.float32))
+                if area < self.min_area * SCRAP_AREA:
+                    continue
+                moments = cv2.moments(outline.astype(np.float32))
+                if moments["m00"] <= 0:
+                    continue
+                centre = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
+                scraps.append(self._full_size(Blob(centre, area, outline.astype(np.float64))))
+        near_hand = None
+        if hands:
+            reach = _odd(2 * self.hand_padding * NEAR_HAND + 1)
+            near_hand = cv2.dilate(hand_area, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+        objects = self.tracker.update(blobs, now, near_hand,
+                                      mask_scale=self.shrink, hand_motion=motion,
+                                      scraps=scraps)
+
+        # Scraps that turned out to be part of a held object are not "thrown
+        # away": take them off the camera view's red list.
+        used = [scrap.centre for scrap in self.tracker.used_scraps]
+        if used:
+            def is_used(outline):
+                middle = outline.mean(axis=0)
+                return any(abs(middle[0] - u[0]) < 8 and abs(middle[1] - u[1]) < 8 for u in used)
+            self.rejects = [(o, r) for o, r in self.rejects if not is_used(o)]
 
         # Learn the slow changes, keeping well clear of anything that is
         # there - and of shadows, which are not part of the empty desk.
-        brush = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+        brush = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_odd(15 * self.work_scale),) * 2)
         busy = cv2.bitwise_or(cv2.dilate(mask, brush), hand_area)
         allowed = cv2.bitwise_and(cv2.bitwise_not(busy), self.background.steady)
         self.background.learn(frame, allowed)
 
         return objects
+
+    def _hand_motion(self, hands, now):
+        """How far the (first) hand moved since last frame: (dx, dy, dt) or None.
+
+        Measured at the palm - the wrist and the knuckles - which stays put
+        while the fingers curl round something; the fingertips do not.
+        """
+        if not hands or len(hands[0]) == 0:
+            self._hand_was = None
+            return None
+        points = hands[0]
+        if len(points) >= 21:
+            points = [points[i] for i in PALM_POINTS]
+        xs = [x for x, _ in points]
+        ys = [y for _, y in points]
+        here = (sum(xs) / len(xs), sum(ys) / len(ys), now)
+        was, self._hand_was = self._hand_was, here
+        if was is None:
+            return None
+        return here[0] - was[0], here[1] - was[1], here[2] - was[2]
+
+    def _full_size(self, blob):
+        """A blob found in the small picture, in full-size camera pixels."""
+        if self.shrink == 1.0:
+            return blob
+        grow = 1.0 / self.shrink
+        return Blob((blob.centre[0] * grow, blob.centre[1] * grow),
+                    blob.area * grow * grow, blob.contour * grow, blob.colour)
 
     def _on_desk(self, pixel):
         if self.matrix is None:
@@ -614,7 +1006,11 @@ def objects_event(objects, frame_size, matrix=None):
     """The message for the browser: every object, in desk coordinates.
 
         {"type": "objects", "objects": [
-            {"id": 1, "x": 0.42, "y": 0.61, "outline": [[0.40, 0.58], ...]}]}
+            {"id": 1, "x": 0.42, "y": 0.61, "vx": 0.3, "vy": 0.0,
+             "outline": [[0.40, 0.58], ...]}]}
+
+    vx and vy are how fast it is moving, in desk widths and heights a second
+    (0 when still), so the page can keep the outline moving between updates.
 
     Desk coordinates are 0 to 1 across the projection, the same as the hand
     dot. Without calibration (matrix None) they are 0 to 1 across the camera
@@ -629,10 +1025,23 @@ def objects_event(objects, frame_size, matrix=None):
 
     listed = []
     for obj in objects:
+        if getattr(obj, "hidden", False):
+            continue              # out of sight in a hand: the hand stands in for it
         x, y = to_desk(obj.centre)
         outline = [[round(px, 4), round(py, 4)]
                    for px, py in (to_desk(point) for point in obj.contour)]
+
+        # Speed on the desk: where it will be a tenth of a second from now,
+        # minus where it is, times ten. That takes the camera's tilt into
+        # account, which a plain scale would not.
+        vx = vy = 0.0
+        speed = getattr(obj, "velocity", (0.0, 0.0))
+        if speed != (0.0, 0.0):
+            ahead = to_desk((obj.centre[0] + speed[0] * 0.1, obj.centre[1] + speed[1] * 0.1))
+            vx, vy = (ahead[0] - x) * 10, (ahead[1] - y) * 10
+
         listed.append({"id": obj.id, "x": round(x, 4), "y": round(y, 4),
+                       "vx": round(vx, 4), "vy": round(vy, 4),
                        "outline": outline})
 
     return {"type": "objects", "objects": listed}
@@ -817,37 +1226,104 @@ def _desk_outline(matrix):
     return np.array(corners, dtype=np.int32)
 
 
-def _draw(frame, detector, objects, hands, desk_outline, show_mask):
-    if show_mask and detector.mask is not None:
-        picture = cv2.cvtColor(detector.mask, cv2.COLOR_GRAY2BGR)
+# Colours for the camera view, in OpenCV's blue-green-red order.
+_GREEN = (120, 240, 120)
+_RED = (80, 80, 255)
+_ORANGE = (60, 170, 250)
+_WHITE = (255, 255, 255)
+
+
+def debug_picture(frame, detector, objects, hands, view="camera",
+                  desk_outline=None, state=None):
+    """The camera picture, with everything the object sensor decided on it.
+
+        green outline + #number    an object it is tracking (arrow: moving)
+        red outline + reason       a blob it threw away, and why
+        orange shading             the hand and arm, cut out on purpose
+        white box                  the edge of the projection (calibration)
+
+    The bar along the top says what the sensor is doing, how much of the
+    picture differs from the empty desk (50% means "everything changed"), and
+    how much it is correcting for the webcam's own brightness changes.
+
+    view "mask" shows the black-and-white mask instead of the camera: white is
+    "not the empty desk". `detector` may be None (the Desk screen is not open):
+    then it is just the camera, the hands and the desk edge.
+    """
+    height, width = frame.shape[:2]
+
+    def full(small_mask):
+        return cv2.resize(small_mask, (width, height), interpolation=cv2.INTER_NEAREST)
+
+    if view == "mask" and detector is not None and detector.mask is not None:
+        picture = cv2.cvtColor(full(detector.mask), cv2.COLOR_GRAY2BGR)
     else:
         picture = frame.copy()
 
+    if detector is not None and detector.hand_area is not None and detector.hand_area.any():
+        cut = full(detector.hand_area) > 0
+        picture[cut] = (picture[cut] * 0.55 + np.array(_ORANGE) * 0.45).astype(np.uint8)
+
     if desk_outline is not None:
-        cv2.polylines(picture, [desk_outline], True, (255, 255, 255), 1)
+        cv2.polylines(picture, [desk_outline], True, _WHITE, 1)
 
     for points in hands:
-        hull = cv2.convexHull(np.array(points, dtype=np.int32))
-        cv2.polylines(picture, [hull], True, (60, 190, 250), 2)
+        if len(points) >= 3:
+            hull = cv2.convexHull(np.array(points, dtype=np.int32))
+            cv2.polylines(picture, [hull], True, _ORANGE, 2)
+
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    if detector is not None:
+        for outline, reason in detector.rejects:
+            outline = outline.astype(np.int32)
+            cv2.polylines(picture, [outline], True, _RED, 2)
+            (text_w, _), _ = cv2.getTextSize(reason, font, 0.5, 2)
+            x = min(int(outline[:, 0].min()), width - text_w - 4)    # keep it on screen
+            y = max(48, int(outline[:, 1].min()) - 6)
+            cv2.putText(picture, reason, (max(4, x), y), font, 0.5, _RED, 2)
 
     for obj in objects:
-        cv2.polylines(picture, [obj.contour.astype(np.int32)], True, (120, 240, 120), 2)
+        if getattr(obj, "hidden", False):
+            spot = (int(obj.centre[0]), int(obj.centre[1]))
+            cv2.putText(picture, f"#{obj.id} in hand", spot, font, 0.5, (190, 190, 190), 2)
+            continue
+        cv2.polylines(picture, [obj.contour.astype(np.int32)], True, _GREEN, 2)
         spot = (int(obj.centre[0]), int(obj.centre[1]))
-        cv2.circle(picture, spot, 4, (120, 240, 120), -1)
-        cv2.putText(picture, f"#{obj.id}", (spot[0] + 8, spot[1] - 8),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (120, 240, 120), 2)
+        cv2.circle(picture, spot, 4, _GREEN, -1)
+        cv2.putText(picture, f"#{obj.id}", (spot[0] + 8, spot[1] - 8), font, 0.6, _GREEN, 2)
+        vx, vy = getattr(obj, "velocity", (0.0, 0.0))
+        if vx or vy:                     # where it will be in a quarter second
+            tip = (int(spot[0] + vx * 0.25), int(spot[1] + vy * 0.25))
+            cv2.arrowedLine(picture, spot, tip, _GREEN, 2, tipLength=0.25)
 
-    if detector.background.capturing or not detector.ready:
-        label = "photographing the empty desk - keep it clear"
-    elif detector.flooded:
-        label = "everything changed - clear the desk and press c"
-    else:
-        label = f"{len(objects)} object" + ("" if len(objects) == 1 else "s")
-
-    cv2.rectangle(picture, (0, 0), (picture.shape[1], 34), (0, 0, 0), -1)
-    cv2.putText(picture, label, (12, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                0.7, (255, 255, 255), 2)
+    cv2.rectangle(picture, (0, 0), (width, 34), (0, 0, 0), -1)
+    cv2.putText(picture, _status_line(detector, objects, state), (10, 23), font, 0.55, _WHITE, 1)
     return picture
+
+
+def _status_line(detector, objects, state):
+    if detector is None:
+        return "camera only - open the Desk screen to look for objects"
+    if detector.background.capturing or not detector.ready:
+        return "photographing the empty desk - keep it clear"
+
+    gain = detector.background.gain
+    light = sum(gain) / 3
+    seen = [obj for obj in objects if not getattr(obj, "hidden", False)]
+    count = f"{len(seen)} object" + ("" if len(seen) == 1 else "s")
+    if len(seen) < len(objects):
+        count += f" (+{len(objects) - len(seen)} in hand)"
+    changed = f"changed {detector.changed_fraction * 100:.0f}%"
+    camera = f"light x{light:.2f} grain x{detector.background.texture_gain:.2f}"
+    if detector.flooded or state == "flooded":
+        return f"EVERYTHING CHANGED ({changed}) - clear the desk, press 3 | {camera}"
+    return f"{count} | {changed} (50% = everything) | {camera}"
+
+
+def _draw(frame, detector, objects, hands, desk_outline, show_mask):
+    """The --preview window: the same picture the desk page's camera view shows."""
+    return debug_picture(frame, detector, objects, hands,
+                         "mask" if show_mask else "camera", desk_outline)
 
 
 if __name__ == "__main__":

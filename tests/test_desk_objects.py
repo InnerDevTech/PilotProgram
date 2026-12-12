@@ -11,6 +11,7 @@ Run them from the project root:
 
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -28,7 +29,7 @@ from bridge.jarvis_bridge import Broadcaster, make_server  # noqa: E402
 
 HAS_CV2 = object_tracker.cv2 is not None
 WIDTH, HEIGHT = 640, 480
-STEP = 1 / 15                  # objects are looked at every other frame
+STEP = 1 / 30                  # objects are looked at every frame
 
 
 def desk():
@@ -219,14 +220,173 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(tracker.broadcaster.states(), ["capturing", "tracking"])
 
 
+@unittest.skipUnless(HAS_CV2, "needs OpenCV")
+class CameraViewTests(unittest.TestCase):
+    """The camera loop makes pictures for the page's camera view."""
+
+    def test_no_pictures_while_nobody_is_watching(self):
+        tracker = make_tracker()
+        tracker._update_view(desk(), [], WIDTH, HEIGHT, now=time.perf_counter())
+        self.assertIsNone(tracker.latest_view(timeout=0))
+
+    def test_a_picture_is_a_jpeg_while_someone_is_watching(self):
+        tracker = make_tracker()
+        tracker.want_view("camera")
+        tracker._update_view(desk(), [], WIDTH, HEIGHT, now=time.perf_counter())
+
+        number, jpeg = tracker.latest_view(timeout=0)
+        self.assertEqual(number, 1)
+        self.assertEqual(jpeg[:2], b"\xff\xd8")          # how every JPEG starts
+
+    def test_pictures_are_limited_to_view_fps(self):
+        tracker = make_tracker()
+        tracker.want_view()
+        start = time.perf_counter()
+        for i in range(30):                               # 30 frames in one second
+            tracker._update_view(desk(), [], WIDTH, HEIGHT, now=start + i / 30)
+        self.assertLessEqual(tracker._view_count, hand_tracker.VIEW_FPS + 1)
+
+    def test_latest_view_waits_for_a_newer_picture(self):
+        tracker = make_tracker()
+        tracker.want_view()
+        tracker._update_view(desk(), [], WIDTH, HEIGHT, now=time.perf_counter())
+        self.assertIsNone(tracker.latest_view(after=1, timeout=0.05))
+
+    def test_the_mask_view_works_with_the_desk_screen_open(self):
+        tracker = make_tracker()
+        clock = Clock(tracker)
+        clock.switch_on()
+        clock.run(desk(), OBJECT_SETTLE_SECONDS + 3.0)
+        clock.run(with_box(desk(), 280, 210), 1.0)
+
+        tracker.want_view("mask")
+        tracker._update_view(with_box(desk(), 280, 210), [], WIDTH, HEIGHT,
+                             now=time.perf_counter())
+        self.assertIsNotNone(tracker.latest_view(timeout=0))
+
+
+class _Mark:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+def flat_hand_marks(cx=0.5, cy=0.5, size=0.1):
+    """21 landmarks (as fractions of the frame) for a flat hand, fingers up."""
+    marks = [_Mark(cx, cy + size)]                                  # wrist
+    for j in range(4):
+        marks.append(_Mark(cx + 0.4 * size + 0.15 * size * j, cy + 0.6 * size - 0.15 * size * j))
+    for offset in (0.3, 0.1, -0.1, -0.3):
+        for j in range(4):
+            marks.append(_Mark(cx + offset * size, cy - 0.3 * size * j))
+    return marks
+
+
+class HandOutlineTests(unittest.TestCase):
+
+    def test_convex_hull_is_the_corners(self):
+        square = [[0, 0], [2, 0], [2, 2], [0, 2], [1, 1], [1, 0]]
+        self.assertEqual(sorted(map(tuple, hand_tracker.convex_hull(square))),
+                         [(0, 0), (0, 2), (2, 0), (2, 2)])
+
+    def test_the_outline_surrounds_the_hand_with_some_padding(self):
+        tracker = make_tracker()
+        marks = flat_hand_marks()
+        outline = tracker.hand_outline(marks, WIDTH, HEIGHT)
+        xs = [p[0] for p in outline]
+        ys = [p[1] for p in outline]
+
+        # Every landmark is inside the outline's box, with room to spare.
+        self.assertLess(min(xs), min(m.x for m in marks))
+        self.assertGreater(max(xs), max(m.x for m in marks))
+        self.assertLess(min(ys), min(m.y for m in marks))
+        self.assertGreater(max(ys), max(m.y for m in marks))
+
+    def test_the_outline_needs_calibration(self):
+        tracker = HandTracker(RecordingBroadcaster())
+        with self.assertRaises(ValueError):
+            tracker.hand_outline(flat_hand_marks(), WIDTH, HEIGHT)
+
+    def test_the_hand_message_carries_the_outline(self):
+        tracker = make_tracker()
+        tracker._publish((0.5, 0.5), [[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]])
+        message = tracker.broadcaster.events[-1]
+        self.assertEqual(message["outline"], [[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]])
+
+    def test_without_an_outline_the_message_is_as_before(self):
+        tracker = make_tracker()
+        tracker._publish((0.5, 0.5))
+        self.assertEqual(tracker.broadcaster.events[-1], {"type": "hand", "x": 0.5, "y": 0.5})
+
+
+@unittest.skipUnless(HAS_CV2, "needs OpenCV")
+class RecordingTests(unittest.TestCase):
+
+    def record(self, seconds, with_desk=True):
+        import tempfile
+        folder = Path(tempfile.mkdtemp()) / "clip"
+        tracker = make_tracker()
+        clock = Clock(tracker)
+        if with_desk:
+            clock.switch_on()
+            clock.run(desk(), OBJECT_SETTLE_SECONDS + 3.0)
+        tracker.start_recording(seconds=0.5, folder=folder)
+        start = time.perf_counter()
+        for i in range(int(seconds * 30)):
+            tracker._record(with_box(desk(), 280, 210), [flat_hand_marks()], WIDTH, HEIGHT,
+                            now=start + i / 30)
+        return tracker, folder
+
+    def test_a_clip_is_saved_with_frames_hands_and_the_empty_desk(self):
+        import json
+        tracker, folder = self.record(1.0)
+        info = json.loads((folder / "clip.json").read_text())
+
+        self.assertGreater(len(info["frames"]), 3)
+        self.assertTrue((folder / info["frames"][0]["file"]).exists())
+        self.assertEqual(len(info["frames"][0]["hands"][0]), 21)
+        self.assertTrue((folder / "empty_desk.npz").exists())
+
+        states = [e["state"] for e in tracker.broadcaster.of_type("recording")]
+        self.assertEqual(states, ["started", "saved"])
+
+    def test_the_empty_desk_can_be_put_back_into_a_detector(self):
+        _, folder = self.record(1.0)
+        saved = np.load(folder / "empty_desk.npz")
+        self.assertEqual(saved["background"].shape, (240, 320, 3))
+        self.assertEqual(tuple(saved["frame_size"]), (WIDTH, HEIGHT))
+
+    def test_without_the_desk_screen_there_is_no_empty_desk_but_frames_still_save(self):
+        _, folder = self.record(1.0, with_desk=False)
+        self.assertFalse((folder / "empty_desk.npz").exists())
+        self.assertTrue((folder / "clip.json").exists())
+
+    def test_nothing_is_saved_when_not_recording(self):
+        tracker = make_tracker()
+        tracker._record(desk(), [], WIDTH, HEIGHT)
+        self.assertEqual(tracker.broadcaster.events, [])
+
+
 class FakeHands:
     """Stands in for the HandTracker the bridge hands to the server."""
 
+    connected = True
+
     def __init__(self):
         self.calls = []
+        self.views = []
 
     def set_objects(self, on):
         self.calls.append(on)
+
+    def want_view(self, mode="camera"):
+        self.views.append(mode)
+
+    def latest_view(self, after=-1, timeout=1.0):
+        time.sleep(0.01)
+        return after + 1, b"\xff\xd8 a pretend jpeg \xff\xd9"
+
+    def start_recording(self):
+        self.calls.append("record")
 
 
 class ObjectsRouteTests(unittest.TestCase):
@@ -257,6 +417,35 @@ class ObjectsRouteTests(unittest.TestCase):
         url = self.serve(None)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.post(url + "/objects?on=1")
+        self.assertEqual(caught.exception.code, 503)
+
+    def test_the_camera_view_is_an_mjpeg_stream(self):
+        hands = FakeHands()
+        url = self.serve(hands)
+        with urllib.request.urlopen(url + "/camera.mjpg?view=mask", timeout=5) as response:
+            self.assertIn("multipart/x-mixed-replace", response.headers["Content-Type"])
+            first = response.read(200)
+        self.assertIn(b"--frame", first)
+        self.assertIn(b"Content-Type: image/jpeg", first)
+        self.assertIn(b"pretend jpeg", first)
+        self.assertEqual(hands.views[0], "mask")
+
+    def test_the_camera_view_without_a_camera_is_503(self):
+        url = self.serve(None)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(url + "/camera.mjpg", timeout=5)
+        self.assertEqual(caught.exception.code, 503)
+
+    def test_record_reaches_the_tracker(self):
+        hands = FakeHands()
+        url = self.serve(hands)
+        self.assertEqual(self.post(url + "/record"), 200)
+        self.assertEqual(hands.calls, ["record"])
+
+    def test_record_without_a_camera_is_503(self):
+        url = self.serve(None)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post(url + "/record")
         self.assertEqual(caught.exception.code, 503)
 
     def test_other_posts_are_still_404(self):
