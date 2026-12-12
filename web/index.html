@@ -272,6 +272,36 @@ html, body {
 
 #toast.show { opacity: 1; }
 
+/* ---- naming an object (click it on the Desk screen) ---- */
+#name-box {
+  display: none;
+  position: fixed;
+  z-index: 20;
+  transform: translate(-50%, -120%);
+  padding: 1vmin;
+  border-radius: 1vmin;
+  background: var(--panel);
+  box-shadow: 0 0.6vmin 2vmin rgba(0, 0, 0, 0.5);
+}
+#name-box.on { display: block; }
+#name-box input {
+  font: inherit;
+  font-size: 2.8vmin;
+  width: 28vmin;
+  padding: 0.6vmin 1vmin;
+  border: 0.3vmin solid rgb(74, 222, 128);
+  border-radius: 0.6vmin;
+  background: #0b0e16;
+  color: var(--ink);
+  outline: none;
+}
+#name-box small {
+  display: block;
+  margin-top: 0.6vmin;
+  font-size: 1.8vmin;
+  color: var(--ink-dim);
+}
+
 /* ---- the desk layer (Sprint 2) ----
  * One canvas over the whole page. For now the only thing it draws is the
  * hand dot; Sprint 3's object rings and Sprint 4's balls will join it here
@@ -309,12 +339,70 @@ html, body {
 }
 
 #camera-panel.on { display: block; }
+/* The moving-camera view, camera and straightened desk side by side. */
+#camera-panel.wide { width: min(86vw, 150vh); }
+
+/* The controls card (? key). Shown by itself when the bridge runs with
+ * --no-cast - testing on the laptop, where nobody has the buttons and the
+ * keys are the only way in. Never shown on the projector unless asked. */
+#controls {
+  display: none;
+  position: fixed;
+  left: 2vmin;
+  top: 9vmin;
+  width: 40vmin;
+  z-index: 6;
+  padding: 1.4vmin 1.8vmin;
+  border-radius: 1vmin;
+  background: rgba(21, 25, 37, 0.92);
+  border: 1px solid #262c3d;
+  font-size: 1.9vmin;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+#controls.on { display: block; }
+
+/* Moving camera, Desk screen: the desk marks sit in the corners, so the top
+ * bar and the legend step aside. Their text also changes now and then, which
+ * the camera would take for objects. */
+#page.desk-marks #topbar,
+#page.desk-marks #legend { visibility: hidden; }
+
+/* ...and nothing else the page shows may cover the marks either: the camera
+ * view, the controls card and the toast keep well clear of the corners and
+ * of the strip along the top where the satellite dots are. */
+body.desk-marks #camera-panel { right: 14vh; bottom: 14vh; }
+body.desk-marks #camera-panel.wide { width: min(70vw, 120vh); }
+body.desk-marks #controls { left: 14vh; top: 14vh; }
+body.desk-marks #toast { bottom: 14vh; }
+#controls h3 {
+  margin: 1vmin 0 0.3vmin;
+  font-size: 1.6vmin;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+#controls h3:first-child { margin-top: 0; }
+#controls .k {
+  display: inline-block;
+  min-width: 2.6vmin;
+  padding: 0 0.6vmin;
+  margin-right: 0.6vmin;
+  border-radius: 0.5vmin;
+  background: #262c3d;
+  color: var(--ink);
+  text-align: center;
+  font-weight: 600;
+}
+#controls section { opacity: 0.45; transition: opacity 0.2s; }
+#controls section.now { opacity: 1; }
+#controls .foot { margin-top: 1vmin; font-size: 1.6vmin; }
 
 #camera-img {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: contain;
+  height: auto;          /* the moving-camera view is wider than 4:3 */
+  min-height: 12vmin;
   background: #000;
 }
 
@@ -409,6 +497,36 @@ html, body {
   <div id="camera-caption"></div>
 </div>
 
+<div id="controls">
+  <section data-for="always">
+    <h3>Buttons</h3>
+    <div><span class="k">1</span>Change screen</div>
+    <div><span class="k">2</span>Start / pause &middot; Desk: add a ball</div>
+    <div><span class="k">3</span>Reset &middot; Desk: clear desk</div>
+    <div><span class="k">4</span>Say the time</div>
+    <div><span class="k">&uarr;&darr;</span>Knob: timer minutes</div>
+  </section>
+  <section data-for="desk">
+    <h3>Desk</h3>
+    <div><span class="k">Click</span>an object to name it</div>
+    <div><span class="k">b</span>Add a ball &middot; <span class="k">x</span>clear balls</div>
+    <div><span class="k">c</span>Photograph the empty desk again</div>
+    <div><span class="k">h</span>Mouse hand on / off</div>
+  </section>
+  <section data-for="camera">
+    <h3>Camera view</h3>
+    <div><span class="k">v</span>Show / hide what the camera sees</div>
+    <div><span class="k">m</span>Camera &harr; mask</div>
+    <div><span class="k">r</span>Record 8 seconds (for tuning)</div>
+  </section>
+  <div class="foot"><span class="k">?</span>hide this card</div>
+</div>
+
+<div id="name-box">
+  <input id="name-input" type="text" maxlength="30" autocomplete="off" spellcheck="false">
+  <small>Enter: save &middot; empty: forget the name &middot; Esc: cancel</small>
+</div>
+
 <div id="overlay">Click anywhere to start (turns on sound)</div>
 
 <script src="physics.js"></script>
@@ -456,11 +574,21 @@ var state = {
   handSeen: null,        // {x, y, at}: last position, for working out speed
 
   /* Sprint 3. The objects on the desk, only while the Desk screen shows.
-   * Each is {id, x, y, outline: [[x, y], ...]} in desk coordinates.
+   * Each is {id, x, y, name, outline: [[x, y], ...]} in desk coordinates;
+   * name is null until someone clicks the object and names it.
    * objectsState is what the object sensor is doing - see setObjectsHint. */
   objects: [],
   objectsAt: 0,          // when the bridge last sent them (Date.now())
   objectsState: "off",
+  naming: null,          // the object number being named, while the name box is open
+
+  /* Moving camera (bridge --moving-camera): Desk projects corner marks so
+   * the camera can find the projection in every frame. marksFound is
+   * whether the bridge can see them right now. */
+  deskMarks: false,
+  marksFound: null,
+  drawnSentAt: 0,
+  drawnWasEmpty: true,
 
   cameraView: "off"      // v key: "off", "camera" or "mask" (m key)
 };
@@ -494,7 +622,11 @@ var el = {
   page: document.getElementById("page"),
   desk: document.getElementById("desk"),
   handStatus: document.getElementById("hand-status"),
-  handText: document.getElementById("hand-text")
+  handText: document.getElementById("hand-text"),
+  controls: document.getElementById("controls"),
+  controlSections: document.querySelectorAll("#controls section"),
+  nameBox: document.getElementById("name-box"),
+  nameInput: document.getElementById("name-input")
 };
 
 /* ================================================================
@@ -507,6 +639,7 @@ function showScreen(name) {
 
   // Opening or leaving Desk switches the bridge's object sensor on or off.
   if (wasDesk !== (name === "desk")) { switchObjects(name === "desk"); }
+  if (name !== "desk" && state.naming !== null) { closeNameBox(); }
   el.resetNote.textContent = name === "desk" ? "(clear desk)" : "";
   el.startNote.textContent = name === "desk" ? "(add a ball)" : "";
 
@@ -791,6 +924,17 @@ function tick() {
   drawTimer(stamp);
   drawStopwatch();
   drawDeskHint();
+  updateControls();
+  if (state.cameraView !== "off" && el.cameraImg.naturalHeight) {
+    // The moving-camera view widens once the marks are found: follow it.
+    var wide = el.cameraImg.naturalWidth > 2 * el.cameraImg.naturalHeight;
+    if (el.cameraPanel.classList.contains("wide") !== wide) { el.cameraPanel.classList.toggle("wide", wide); }
+  }
+  var marksOn = state.deskMarks && state.screen === "desk";
+  if (el.page.classList.contains("desk-marks") !== marksOn) {
+    el.page.classList.toggle("desk-marks", marksOn);
+    document.body.classList.toggle("desk-marks", marksOn);
+  }
   deskCatchUp(stamp);
 
   if (state.toastUntil && stamp > state.toastUntil) {
@@ -847,7 +991,8 @@ function highlightKey(name) {
  * ================================================================ */
 
 var HAND_RGB = "90, 215, 255";   // --accent, as RGB so it can fade out
-var OBJECT_RGB = "74, 222, 128"; // --green
+var OBJECT_RGB = "74, 222, 128"; // --green: an object with a name
+var UNNAMED_RGB = "251, 191, 36"; // amber: an object nobody has named yet
 
 // A moving object is drawn - and bounced off - where it most likely is NOW,
 // not where the camera last saw it: moved on at its reported speed for the
@@ -864,8 +1009,18 @@ var HAND_SMOOTHING = 0.08;      // seconds: how much the hand's speed is smoothe
 var DEMO_HAND_RADIUS = 0.06;    // the h-key mouse hand's size, in desk heights
 
 // Ball colours, picked by ball number. Kept away from the hand's blue and
-// the outlines' green so the three never get mixed up.
-var BALL_RGB = ["251, 191, 36", "244, 114, 182", "167, 139, 250", "251, 146, 60", "248, 250, 252"];
+// the outlines' green and amber so they never get mixed up.
+// No white: white round things are what the desk marks are made of.
+var BALL_RGB = ["244, 114, 182", "167, 139, 250", "248, 113, 113", "232, 121, 249"];
+
+// The desk marks, in DESK HEIGHTS from the top left (the page is 1 high and
+// aspect wide). Must match the layout in bridge/desk_marks.py.
+var DESK_MARKS = {
+  inset: 0.06,          // corner dot centres, in from both edges
+  dot: 0.022,           // corner dot radius
+  satellite: 0.010,     // satellite dot radius
+  gap: 0.07             // satellite spacing, along the top edge towards the middle
+};
 
 var deskCtx = el.desk.getContext("2d");
 var deskSize = { w: 0, h: 0, scale: 0 };
@@ -915,12 +1070,14 @@ function drawHand(hand) {
   deskCtx.fill();
 }
 
-// One object: its outline, a dot at its middle, and its number.
+// One object: its outline, a dot at its middle, and its name - green - or,
+// with no name yet, its number in amber (the plan's "unregistered" colour).
 function drawObject(object) {
   var points = object.outline;
   if (!points || points.length < 3) { return; }
+  var rgb = object.name ? OBJECT_RGB : UNNAMED_RGB;
 
-  deskCtx.strokeStyle = "rgba(" + OBJECT_RGB + ", 0.95)";
+  deskCtx.strokeStyle = "rgba(" + rgb + ", 0.95)";
   deskCtx.lineWidth = deskLen(0.006);
   deskCtx.lineJoin = "round";
   deskCtx.beginPath();
@@ -933,14 +1090,14 @@ function drawObject(object) {
 
   var x = object.x * deskSize.w;
   var y = object.y * deskSize.h;
-  deskCtx.fillStyle = "rgba(" + OBJECT_RGB + ", 1)";
+  deskCtx.fillStyle = "rgba(" + rgb + ", 1)";
   deskCtx.beginPath();
   deskCtx.arc(x, y, deskLen(0.007), 0, Math.PI * 2);
   deskCtx.fill();
 
   deskCtx.font = "600 " + Math.round(deskLen(0.035)) + "px Segoe UI, system-ui, sans-serif";
   deskCtx.textBaseline = "bottom";
-  deskCtx.fillText("#" + object.id, x + deskLen(0.015), y - deskLen(0.01));
+  deskCtx.fillText(object.name || "#" + object.id, x + deskLen(0.015), y - deskLen(0.01));
 }
 
 // One ball: a soft glow, a solid middle, and a ring that pops out on a hit.
@@ -991,7 +1148,7 @@ function objectsNow(stamp) {
     for (var p = 0; p < object.outline.length; p++) {
       outline.push([object.outline[p][0] + dx, object.outline[p][1] + dy]);
     }
-    out.push({ id: object.id, x: object.x + dx, y: object.y + dy,
+    out.push({ id: object.id, name: object.name, x: object.x + dx, y: object.y + dy,
                vx: vx, vy: vy, outline: outline });
   }
 
@@ -1028,6 +1185,77 @@ function drawHandBody(body) {
   deskCtx.stroke();
 }
 
+// Four white corner dots - TL with one satellite, TR with two - inside thin
+// corner brackets, like a viewfinder. The camera finds the dots; the
+// brackets are only there to make them look meant (too thin to be found).
+function drawDeskMarks() {
+  var h = deskSize.h;
+  var w = deskSize.w;
+  var m = DESK_MARKS;
+  var corners = [
+    { x: m.inset, y: m.inset, sx: 1, sy: 1, satellites: 1 },
+    { x: w / h - m.inset, y: m.inset, sx: -1, sy: 1, satellites: 2 },
+    { x: w / h - m.inset, y: 1 - m.inset, sx: -1, sy: -1, satellites: 0 },
+    { x: m.inset, y: 1 - m.inset, sx: 1, sy: -1, satellites: 0 }
+  ];
+
+  for (var i = 0; i < corners.length; i++) {
+    var c = corners[i];
+    var cx = c.x * h;
+    var cy = c.y * h;
+
+    // The bracket: an L just outside the dot, opening towards the middle.
+    var reach = 0.045 * h;
+    var arm = 0.05 * h;
+    deskCtx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    deskCtx.lineWidth = Math.max(1, 0.003 * h);
+    deskCtx.beginPath();
+    deskCtx.moveTo(cx - c.sx * reach + c.sx * arm, cy - c.sy * reach);
+    deskCtx.lineTo(cx - c.sx * reach, cy - c.sy * reach);
+    deskCtx.lineTo(cx - c.sx * reach, cy - c.sy * reach + c.sy * arm);
+    deskCtx.stroke();
+
+    deskCtx.fillStyle = "#ffffff";
+    deskCtx.beginPath();
+    deskCtx.arc(cx, cy, m.dot * h, 0, Math.PI * 2);
+    deskCtx.fill();
+    for (var s = 1; s <= c.satellites; s++) {
+      deskCtx.beginPath();
+      deskCtx.arc(cx + c.sx * s * m.gap * h, cy, m.satellite * h, 0, Math.PI * 2);
+      deskCtx.fill();
+    }
+  }
+}
+
+// Moving camera: tell the bridge what this page is projecting that is not
+// an object - the balls, and the toast - so the camera can ignore that light.
+// About ten times a second while there is something to tell.
+function sendDrawn(stamp) {
+  if (!state.deskMarks || state.screen !== "desk" || !window.fetch) { return; }
+  if (window.location.protocol === "file:" || stamp - state.drawnSentAt < 100) { return; }
+
+  var balls = [];
+  for (var i = 0; i < world.balls.length; i++) {
+    var ball = world.balls[i];
+    balls.push([+(ball.x / world.width).toFixed(4), +ball.y.toFixed(4), +ball.r.toFixed(4)]);
+  }
+  var boxes = [];
+  if (el.toast.classList.contains("show") && deskSize.w && deskSize.h) {
+    var r = el.toast.getBoundingClientRect();
+    boxes.push([r.left / deskSize.w, r.top / deskSize.h, r.right / deskSize.w, r.bottom / deskSize.h]);
+  }
+  var empty = !balls.length && !boxes.length;
+  if (empty && state.drawnWasEmpty) { return; }
+
+  state.drawnSentAt = stamp;
+  state.drawnWasEmpty = empty;
+  fetch("/drawn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ balls: balls, boxes: boxes })
+  }).catch(function () {});
+}
+
 function drawDeskLayer(objects) {
   // The page can load before the window has a size - the bridge opens it
   // full screen while the cast to the projector is still being set up, so
@@ -1040,6 +1268,7 @@ function drawDeskLayer(objects) {
   deskCtx.clearRect(0, 0, deskSize.w, deskSize.h);
 
   if (state.screen === "desk") {
+    if (state.deskMarks) { drawDeskMarks(); }
     objects = objects || objectsNow(Date.now());
     for (var i = 0; i < objects.length; i++) {
       if (objects[i].id === "hand") { drawHandBody(objects[i]); } else { drawObject(objects[i]); }
@@ -1070,6 +1299,7 @@ function deskFrame() {
 
   lastDeskFrame = stamp;
   drawDeskLayer(objects);
+  sendDrawn(stamp);
   window.requestAnimationFrame(deskFrame);
 }
 
@@ -1142,7 +1372,9 @@ function switchObjects(on) {
   }
 
   state.objectsState = on ? "capturing" : "off";
-  fetch("/objects?on=" + (on ? 1 : 0), { method: "POST" })
+  var aspect = deskSize.w && deskSize.h ? deskSize.w / deskSize.h : 16 / 9;
+  if (on && state.deskMarks) { showToast("Keep the desk clear \u2014 photographing it empty"); }
+  fetch("/objects?on=" + (on ? 1 : 0) + "&aspect=" + aspect.toFixed(4), { method: "POST" })
     .then(function (response) {
       if (!response.ok && on) { state.objectsState = "unavailable"; }
     })
@@ -1155,11 +1387,15 @@ function switchObjects(on) {
 // state does, never every frame - see the note on #desk-hint.
 function drawDeskHint() {
   var text = "";
-  if (state.screen === "desk") {
+  // Moving camera: no words in the middle of the desk. The camera would see
+  // them come and go and take them for objects.
+  if (state.screen === "desk" && !state.deskMarks) {
     text = {
       off: "",
       capturing: "Keep the desk clear — photographing it empty",
-      tracking: state.objects.length ? "" : "Put something on the desk",
+      tracking: !state.objects.length ? "Put something on the desk"
+              : state.objects.some(function (o) { return !o.name; })
+                ? "Click an object to name it" : "",
       flooded: "Everything changed. Clear the desk and press 3",
       unavailable: "The camera is not running"
     }[state.objectsState] || "";
@@ -1189,6 +1425,12 @@ function setCameraView(mode) {
   el.cameraCaption.textContent = CAMERA_CAPTIONS[mode] || "";
 }
 
+// An MJPEG stream fires "load" for its first picture: size the panel to it.
+el.cameraImg.addEventListener("load", function () {
+  var wide = el.cameraImg.naturalWidth > 2 * el.cameraImg.naturalHeight;
+  el.cameraPanel.classList.toggle("wide", wide);
+});
+
 el.cameraImg.addEventListener("error", function () {
   if (state.cameraView !== "off") {
     el.cameraCaption.textContent = "No camera picture \u2014 is the bridge running with a camera? (v: hide)";
@@ -1204,6 +1446,115 @@ function startRecording() {
     })
     .catch(function () { showToast("Recording needs the bridge running"); });
 }
+
+/* ---- the controls card (? key) ---- */
+
+// Shown from the start when the bridge opened the page for the laptop
+// (--no-cast adds ?laptop to the address). ? shows or hides it anywhere.
+function setControls(on) {
+  el.controls.classList.toggle("on", on);
+}
+
+// Light up the parts of the card that apply right now. Cheap: called from
+// tick(), it only touches the page when something changed.
+function updateControls() {
+  if (!el.controls.classList.contains("on")) { return; }
+  for (var i = 0; i < el.controlSections.length; i++) {
+    var section = el.controlSections[i];
+    var part = section.dataset["for"];
+    var now = part === "always" ||
+              (part === "desk" && state.screen === "desk") ||
+              (part === "camera" && (state.cameraView !== "off" || state.screen === "desk"));
+    if (section.classList.contains("now") !== now) { section.classList.toggle("now", now); }
+  }
+}
+
+/* ---- naming objects (click one on the Desk screen) ---- */
+
+// Is the desk point (x, y) inside the outline? Ray casting: count how many
+// edges a line going right from the point crosses. Odd means inside.
+function insideOutline(x, y, outline) {
+  var inside = false;
+  for (var i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    var xi = outline[i][0], yi = outline[i][1];
+    var xj = outline[j][0], yj = outline[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// The object under the desk point (x, y), or null. A miss by a little still
+// counts, because outlines are thin and objects can be small.
+function objectAt(x, y) {
+  var objects = objectsNow(Date.now());
+  var best = null;
+  var bestGap = 0.04;   // desk widths: how far outside an outline still counts
+  for (var i = 0; i < objects.length; i++) {
+    var object = objects[i];
+    if (object.id === "hand" || !object.outline || object.outline.length < 3) { continue; }
+    if (insideOutline(x, y, object.outline)) { return object; }
+    var gap = Math.hypot(object.x - x, object.y - y);
+    if (gap < bestGap) { best = object; bestGap = gap; }
+  }
+  return best;
+}
+
+function openNameBox(object, clientX, clientY) {
+  state.naming = object.id;
+  el.nameBox.style.left = clientX + "px";
+  el.nameBox.style.top = clientY + "px";
+  el.nameBox.classList.add("on");
+  el.nameInput.value = object.name || "";
+  el.nameInput.placeholder = "Name for #" + object.id;
+  el.nameInput.focus();
+  el.nameInput.select();
+}
+
+function closeNameBox() {
+  state.naming = null;
+  el.nameBox.classList.remove("on");
+  el.nameInput.blur();
+}
+
+function saveName() {
+  var id = state.naming;
+  var name = el.nameInput.value.trim();
+  closeNameBox();
+  if (id === null) { return; }
+  fetch("/name", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: id, name: name })
+  }).then(function (response) {
+    if (!response.ok) { showToast("Naming needs the bridge running with a camera"); }
+  }).catch(function () { showToast("Naming needs the bridge running"); });
+}
+
+el.nameInput.addEventListener("keydown", function (event) {
+  if (event.key === "Enter") {
+    saveName();
+    event.preventDefault();
+  } else if (event.key === "Escape") {
+    closeNameBox();
+    event.preventDefault();
+  }
+});
+
+el.nameInput.addEventListener("blur", function () {
+  // Clicking away cancels. (Saving closes the box first, so this is a no-op then.)
+  if (state.naming !== null) { closeNameBox(); }
+});
+
+// A click on the Desk screen: name the object under it.
+document.addEventListener("click", function (event) {
+  if (state.screen !== "desk" || state.naming !== null) { return; }
+  if (el.nameBox.contains(event.target) || el.cameraPanel.contains(event.target)) { return; }
+  if (!deskSize.w || !deskSize.h) { return; }
+  var object = objectAt(event.clientX / deskSize.w, event.clientY / deskSize.h);
+  if (object) { openNameBox(object, event.clientX, event.clientY); }
+});
 
 function setHandStatus(on, connected, text) {
   el.handStatus.className = (on ? "on " : "") + (connected ? "connected" : "offline");
@@ -1256,7 +1607,13 @@ function connectToBridge() {
       } else {
         setHand(message.x, message.y, message.outline);
       }
+    } else if (message.type === "marks") {
+      state.marksFound = !!message.found;
+      if (state.screen === "desk") {
+        showToast(message.found ? "Camera found the desk" : "Camera lost the desk marks");
+      }
     } else if (message.type === "hand_status") {
+      state.deskMarks = !!message.marks;
       setHandStatus(true, message.connected,
                     message.connected ? "Hand sensor: connected"
                                       : "Hand sensor: " + (message.detail || "off"));
@@ -1271,6 +1628,14 @@ function connectToBridge() {
         showToast("Recording 8 seconds \u2014 move your hand, pick things up, put them down");
       } else if (message.state === "saved") {
         showToast("Saved " + message.frames + " frames to " + message.folder);
+      }
+    } else if (message.type === "named") {
+      if (!message.ok) {
+        showToast("#" + message.id + " is not on the desk any more");
+      } else if (message.name) {
+        showToast("#" + message.id + " is now \u201c" + message.name + "\u201d");
+      } else {
+        showToast("#" + message.id + "'s name is forgotten");
       }
     } else if (message.type === "objects_status") {
       if (state.screen === "desk" || message.state === "off") {
@@ -1301,7 +1666,9 @@ function connectToBridge() {
  * c does the same as button 3: photograph the empty desk again; b adds a
  * ball (like button 2) and x clears them all away. Anywhere, v opens the
  * camera view and m switches it between the camera and the mask; with it
- * open, r records a few seconds of camera frames for tuning.
+ * open, r records a few seconds of camera frames for tuning. On Desk, click
+ * an object to give it a name (saved in objects.json by the bridge). ? shows
+ * or hides a card listing all of this.
  * ================================================================ */
 
 // Where the mouse is, in desk coordinates. Only the demo hand uses it.
@@ -1315,6 +1682,8 @@ document.addEventListener("mousemove", function (event) {
 });
 
 document.addEventListener("keydown", function (event) {
+  // Typing a name: the letters are the name, not shortcuts.
+  if (event.target === el.nameInput) { return; }
   dismissOverlay();
 
   if (event.key === "1" || event.key === "2" || event.key === "3" || event.key === "4") {
@@ -1342,6 +1711,8 @@ document.addEventListener("keydown", function (event) {
     setCameraView(state.cameraView === "mask" ? "camera" : "mask");
   } else if ((event.key === "r" || event.key === "R") && state.cameraView !== "off") {
     startRecording();
+  } else if (event.key === "?" || event.key === "/") {
+    setControls(!el.controls.classList.contains("on"));
   } else if (event.key === "h" || event.key === "H") {
     // Demo stand-in for the camera: the mouse plays the part of a hand,
     // so the dot can be checked with nothing plugged in at all.
@@ -1375,6 +1746,7 @@ document.addEventListener("click", dismissOverlay);
 
 showScreen("home");
 resetTimer();
+setControls(/[?&]laptop\b/.test(window.location.search));
 tick();
 setInterval(tick, 50);
 

@@ -56,8 +56,9 @@ class RecordingBroadcaster:
         return [e["state"] for e in self.of_type("objects_status")]
 
 
-def make_tracker():
-    tracker = HandTracker(RecordingBroadcaster())
+def make_tracker(names_path=None):
+    # names_path=None: names live in memory only, never in the real objects.json.
+    tracker = HandTracker(RecordingBroadcaster(), names_path=names_path)
     # The whole camera picture is the desk.
     tracker._matrix = desk_geometry.corners_to_homography(
         [(0, 0), (WIDTH, 0), (WIDTH, HEIGHT), (0, HEIGHT)])
@@ -172,6 +173,80 @@ class ObjectStepTests(unittest.TestCase):
         clock.run(np.full_like(desk(), 15), 1.0)
 
         self.assertEqual(tracker.broadcaster.states()[-1], "flooded")
+
+
+@unittest.skipUnless(HAS_CV2, "needs OpenCV")
+class NamingStepTests(unittest.TestCase):
+    """Naming an object through the camera loop, as POST /name does it."""
+
+    def ready(self, names_path=None):
+        tracker = make_tracker(names_path)
+        clock = Clock(tracker)
+        clock.switch_on()
+        clock.run(desk(), OBJECT_SETTLE_SECONDS + 3.0)
+        return tracker, clock
+
+    def last_objects(self, tracker):
+        return tracker.broadcaster.of_type("objects")[-1]["objects"]
+
+    def test_an_unnamed_object_has_a_null_name(self):
+        tracker, clock = self.ready()
+        clock.run(with_box(desk(), 280, 210), 1.0)
+        self.assertIsNone(self.last_objects(tracker)[0]["name"])
+
+    def test_naming_sends_the_name_straight_away(self):
+        tracker, clock = self.ready()
+        mug = with_box(desk(), 280, 210)
+        clock.run(mug, 1.0)
+
+        tracker.name_object(1, "Mug")
+        clock.run(mug, STEP)
+
+        self.assertEqual(tracker.broadcaster.of_type("named")[-1],
+                         {"type": "named", "id": 1, "name": "Mug", "ok": True})
+        self.assertEqual(self.last_objects(tracker)[0]["name"], "Mug")
+
+    def test_naming_an_object_that_is_not_there_says_so(self):
+        tracker, clock = self.ready()
+        tracker.name_object(5, "Ghost")
+        clock.run(desk(), STEP)
+        self.assertFalse(tracker.broadcaster.of_type("named")[-1]["ok"])
+
+    def test_the_name_comes_back_when_it_is_put_down_again(self):
+        tracker, clock = self.ready()
+        mug = with_box(desk(), 280, 210)
+        clock.run(mug, 1.0)
+        tracker.name_object(1, "Mug")
+        clock.run(mug, STEP)
+
+        clock.run(desk(), 20.0)                       # gone for longer than the tracker remembers
+        clock.run(with_box(desk(), 100, 300), 1.5)    # put down somewhere else
+        self.assertEqual(self.last_objects(tracker)[0]["name"], "Mug")
+
+    def test_a_different_object_does_not_get_the_name(self):
+        tracker, clock = self.ready()
+        mug = with_box(desk(), 280, 210)
+        clock.run(mug, 1.0)
+        tracker.name_object(1, "Mug")
+        clock.run(mug, STEP)
+
+        clock.run(desk(), 20.0)
+        big = with_box(desk(), 100, 200, w=200, h=150)   # much bigger
+        clock.run(big, 1.5)
+        self.assertIsNone(self.last_objects(tracker)[0]["name"])
+
+    def test_names_last_after_a_restart(self):
+        import tempfile
+        path = Path(tempfile.mkdtemp()) / "objects.json"
+        tracker, clock = self.ready(path)
+        mug = with_box(desk(), 280, 210)
+        clock.run(mug, 1.0)
+        tracker.name_object(1, "Mug")
+        clock.run(mug, STEP)
+
+        tracker, clock = self.ready(path)             # a new bridge
+        clock.run(with_box(desk(), 300, 220), 1.5)
+        self.assertEqual(self.last_objects(tracker)[0]["name"], "Mug")
 
 
 class _FakeCapture:
@@ -388,6 +463,9 @@ class FakeHands:
     def start_recording(self):
         self.calls.append("record")
 
+    def name_object(self, obj_id, name):
+        self.calls.append(("name", obj_id, name))
+
 
 class ObjectsRouteTests(unittest.TestCase):
     """POST /objects on a real HTTP server, as the page sends it."""
@@ -446,6 +524,30 @@ class ObjectsRouteTests(unittest.TestCase):
         url = self.serve(None)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.post(url + "/record")
+        self.assertEqual(caught.exception.code, 503)
+
+    def post_json(self, url, body):
+        request = urllib.request.Request(url, method="POST", data=body,
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status
+
+    def test_name_reaches_the_tracker(self):
+        hands = FakeHands()
+        url = self.serve(hands)
+        self.assertEqual(self.post_json(url + "/name", b'{"id": 2, "name": "Mug"}'), 202)
+        self.assertEqual(hands.calls, [("name", 2, "Mug")])
+
+    def test_a_bad_name_request_is_400(self):
+        url = self.serve(FakeHands())
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post_json(url + "/name", b'{"name": "no id"}')
+        self.assertEqual(caught.exception.code, 400)
+
+    def test_name_without_a_camera_is_503(self):
+        url = self.serve(None)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post_json(url + "/name", b'{"id": 1, "name": "Mug"}')
         self.assertEqual(caught.exception.code, 503)
 
     def test_other_posts_are_still_404(self):

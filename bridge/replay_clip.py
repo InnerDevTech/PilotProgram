@@ -54,7 +54,31 @@ def detector_for(saved, matrix):
     model._sharp = saved["sharp"].astype(np.float32).copy()
     model._texture = object_tracker._contrast(model._sharp, model.window)
     model.capturing = False
+    if "known" in saved.files:
+        detector.known = saved["known"].copy()
     return detector
+
+
+def straighten(picture, hands, desk_matrix, size):
+    """A moving-camera frame warped onto the desk, as the bridge did it live.
+
+    Returns (picture, valid, hands) in the straightened picture's pixels.
+    """
+    out_w, out_h = size
+    warp = np.array([[out_w, 0, 0], [0, out_h, 0], [0, 0, 1]], float) @ np.asarray(desk_matrix)
+    height, width = picture.shape[:2]
+    flat = cv2.warpPerspective(picture, warp, (out_w, out_h))
+    valid = cv2.warpPerspective(np.full((height, width), 255, np.uint8), warp, (out_w, out_h),
+                                flags=cv2.INTER_NEAREST)
+    moved = []
+    for hand in hands:
+        points = []
+        for x, y in hand:
+            px, py, w = warp @ np.array([x, y, 1.0])
+            if abs(w) > 1e-9:
+                points.append((px / w, py / w))
+        moved.append(points)
+    return flat, valid, moved
 
 
 def frames(folder, info):
@@ -99,8 +123,16 @@ def main(argv=None):
     paused = False
     view = "camera"
 
+    moving = bool(info.get("moving_camera"))
     for number, (entry, picture, hands) in enumerate(frames(folder, info), start=1):
-        objects = detector.process(picture, hands, now=entry["time"])
+        valid = None
+        if moving:
+            if entry.get("desk_matrix") is None:
+                print(f"frame {number:3d}: marks lost")
+                continue
+            picture, valid, hands = straighten(picture, hands, entry["desk_matrix"],
+                                               detector.frame_size)
+        objects = detector.process(picture, hands, now=entry["time"], valid=valid)
         print(f"frame {number:3d}: {len(objects)} object(s) {[o.id for o in objects]}, "
               f"changed {detector.changed_fraction * 100:4.1f}%, "
               f"light x{sum(detector.background.gain) / 3:.2f}, "

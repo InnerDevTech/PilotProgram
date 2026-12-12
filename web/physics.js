@@ -21,7 +21,8 @@
  * moving object is bounced off it as seen FROM the object, so a slid mug
  * hands the ball its own speed - that is what makes it a push.
  *
- * Not yet: hands do nothing. That comes later in Sprint 4.
+ * HANDS. The page adds the hand's outline as one more moving object, so
+ * a sweep of the hand pushes a ball and a still hand is a wall.
  * ================================================================== */
 
 (function (root) {

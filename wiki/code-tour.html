@@ -79,6 +79,8 @@
       <tr><td>Bridge → page</td><td><code>recording</code></td><td>A camera clip has started or been saved</td></tr>
       <tr><td>Page → bridge</td><td><code>POST /beep</code></td><td>The timer hit zero, so beep</td></tr>
       <tr><td>Page → bridge</td><td><code>POST /objects?on=1</code></td><td>The Desk screen opened, so start looking for objects</td></tr>
+      <tr><td>Page → bridge</td><td><code>POST /name</code> <code>{"id": 2, "name": "Mug"}</code></td><td>Name an object (empty name forgets it); the bridge answers with a <code>named</code> event</td></tr>
+      <tr><td>Page → bridge</td><td><code>POST /drawn</code></td><td>Moving camera: where the page's balls and toast are, so the camera ignores that light</td></tr>
       <tr><td>Page → bridge</td><td><code>POST /record</code>, <code>GET /camera.mjpg</code></td><td>Record an 8-second clip; show the live camera view (v key)</td></tr>
     </table>
   </section>
@@ -179,6 +181,18 @@ frame -&gt; MediaPipe finds 21 hand landmarks
     </div>
 
     <div class="file">
+      <h3><code>bridge/desk_marks.py</code></h3>
+      <p class="meta">Sprint 3 · moving camera (<code>--moving-camera</code>), test mode</p>
+      <p>For the camera on the arm. The Desk screen projects four white corner dots (top left has one small "satellite" dot beside it, top right has two). <code>find_dots()</code> finds small bright round spots; <code>match_marks()</code> tries every arrangement that could be the marks and keeps the one where the four corners best predict the satellites; <code>MarkTracker</code> turns that into a fresh camera-to-desk homography every frame, holding the last one for half a second if a corner is covered. <code>hand_tracker.py</code> then warps each frame onto the desk (<code>_straighten()</code>) and runs the object sensor on that, ignoring whatever the page itself projects (<code>_drawn_mask()</code>).</p>
+    </div>
+
+    <div class="file">
+      <h3><code>bridge/object_names.py</code></h3>
+      <p class="meta">Sprint 3 · pure logic, no camera</p>
+      <p>Names for objects, kept in <code>objects.json</code> (the plan's file, used differently). Clicking an object on Desk sends <code>POST /name</code>; the camera thread then saves the name with the object's <em>size</em> (a fraction of the desk's area) and <em>average colour</em>. <code>NameBook.label()</code> is called every frame: an object keeps its name while it keeps its number, and other objects are matched against the saved names by looks, closest pair first, one object per name. That is how a mug is still "Mug" after being put down somewhere else, or after a restart. The file can be edited by hand.</p>
+    </div>
+
+    <div class="file">
       <h3><code>bridge/replay_clip.py</code></h3>
       <p class="meta">Sprint 3 · tuning tool</p>
       <p>Plays a recorded clip from <code>recordings/</code> back through the object sensor, frame by frame, with the same empty-desk photo and hand positions. That lets you try a change on a real problem moment without being at the desk. <code>--print</code> prints a line per frame and <code>--save</code> writes the annotated frames to a folder.</p>
@@ -211,7 +225,7 @@ frame -&gt; MediaPipe finds 21 hand landmarks
 
   <section id="tests">
     <h2>Tests</h2>
-    <p>Run both suites after every change: <code>python -m pytest tests</code> (209 tests at last run) and <code>node tests/test_physics.js</code> (25 tests). The tests moved from <code>unittest</code> to <code>pytest</code> on 16 November because <code>unittest discover</code> silently skipped the camera tests.</p>
+    <p>Run both suites after every change: <code>python -m pytest tests</code> (263 tests at last run) and <code>node tests/test_physics.js</code> (25 tests). The tests moved from <code>unittest</code> to <code>pytest</code> on 16 November because <code>unittest discover</code> silently skipped the camera tests.</p>
     <table>
       <tr><th>File</th><th>Tests</th><th>What it checks</th></tr>
       <tr><td><code>test_bridge.py</code></td><td>22</td><td>Parsing Arduino lines, picking the port, the HTTP routes</td></tr>
@@ -220,7 +234,9 @@ frame -&gt; MediaPipe finds 21 hand landmarks
       <tr><td><code>test_desk_geometry.py</code></td><td>24</td><td>The homography, Smoother and PresenceGate</td></tr>
       <tr><td><code>test_hand_tracker.py</code></td><td>18</td><td>The camera loop with a fake camera: a hand leaving, a dropped frame, sliding off the edge</td></tr>
       <tr><td><code>test_object_tracker.py</code></td><td>91</td><td>Shadows, exposure changes, held and hidden objects, numbering, speed</td></tr>
-      <tr><td><code>test_desk_objects.py</code></td><td>31</td><td>The object sensor wired into the bridge and the Desk screen</td></tr>
+      <tr><td><code>test_desk_objects.py</code></td><td>40</td><td>The object sensor wired into the bridge and the Desk screen, naming through the camera loop</td></tr>
+      <tr><td><code>test_desk_marks.py</code></td><td>22</td><td>Finding the marks from many camera angles, and the moving-camera mode: an object keeps its number and place while the camera swings round</td></tr>
+      <tr><td><code>test_object_names.py</code></td><td>23</td><td>Naming, matching names by size and colour, saving and reading <code>objects.json</code></td></tr>
       <tr><td><code>test_physics.js</code></td><td>25</td><td>Bounces, pushing, speed limits, no tunnelling, no energy gained</td></tr>
     </table>
     <p>The pattern all through the project: keep the maths out of the camera loop, so it can be tested with nothing plugged in.</p>
@@ -230,6 +246,7 @@ frame -&gt; MediaPipe finds 21 hand landmarks
     <h2>Everything else</h2>
     <table>
       <tr><th>Path</th><th>What it is</th></tr>
+      <tr><td><code>objects.json</code></td><td>Object names with their size and colour. Made the first time you name something; safe to edit by hand.</td></tr>
       <tr><td><code>calibration.json</code></td><td>Where the camera sees the projection. True for one camera in one position, so it is not in git.</td></tr>
       <tr><td><code>bridge/models/</code></td><td>The MediaPipe hand model (7.8 MB download, not in git).</td></tr>
       <tr><td><code>recordings/</code></td><td>8-second camera clips from the <code>r</code> key, for <code>replay_clip.py</code>. Not in git.</td></tr>
@@ -247,8 +264,6 @@ frame -&gt; MediaPipe finds 21 hand landmarks
     <h2>Comments that are out of date</h2>
     <p>Found while writing this tour. They belong on the Sprint 5 "docs match the code" list:</p>
     <ul>
-      <li>The top of <code>bridge/object_tracker.py</code> still says it is "NOT wired into the bridge yet". It is: it runs inside <code>hand_tracker.py</code> on the Desk screen.</li>
-      <li>The top of <code>web/physics.js</code> still says "hands do nothing". Hands push balls now.</li>
       <li><code>hand_tracker.py</code>'s header shows <code>--camera 0</code> as the way to run it. The camera is now on by default and found by name.</li>
     </ul>
   </section>

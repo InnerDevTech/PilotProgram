@@ -44,6 +44,12 @@ Sprint 3 adds the object sensor (bridge/object_tracker.py). It runs inside
 the hand tracker's camera loop, and only while the page shows the Desk
 screen: the page sends POST /objects?on=1 when it opens Desk (which also
 re-photographs the empty desk) and POST /objects?on=0 when it leaves.
+POST /name {"id": 2, "name": "Mug"} names an object (bridge/object_names.py).
+
+--moving-camera is for a camera that moves (on the arm): the Desk screen
+projects corner marks and the hand tracker calibrates every frame from them
+(bridge/desk_marks.py). The page says how big the projection is with
+?aspect= on POST /objects, and where its balls are with POST /drawn.
 """
 
 import argparse
@@ -361,6 +367,12 @@ class JarvisHandler(SimpleHTTPRequestHandler):
         if route == "/record":
             self.start_recording()
             return
+        if route == "/name":
+            self.name_object()
+            return
+        if route == "/drawn":
+            self.take_drawn()
+            return
         if route != "/beep":
             self.send_error(404)
             return
@@ -388,10 +400,60 @@ class JarvisHandler(SimpleHTTPRequestHandler):
         if hands is None:
             self.send_response(503)
         else:
+            aspect = query.get("aspect", [None])[0]
+            if aspect and hasattr(hands, "set_aspect"):
+                hands.set_aspect(aspect)
             hands.set_objects(on)
             self.send_response(200)
 
         self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def name_object(self):
+        """POST /name with {"id": 2, "name": "Mug"}: name an object on the desk.
+
+        An empty name forgets it. The naming happens on the camera thread; the
+        page hears how it went as a {"type": "named"} event. 400 for a body
+        that is not that shape, 503 with no camera.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(length, 10000)) or b"{}")
+            obj_id = int(body["id"])
+            name = str(body.get("name") or "")
+        except (ValueError, KeyError, TypeError):
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        hands = self.server.hands
+        if hands is None or not hasattr(hands, "name_object"):
+            self.send_response(503)
+        else:
+            hands.name_object(obj_id, name)
+            self.send_response(202)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def take_drawn(self):
+        """POST /drawn {"balls": [[x, y, r], ...], "boxes": [[x0, y0, x1, y1], ...]}:
+        what the page is projecting that is not an object (balls, the toast).
+
+        Moving camera only: the object sensor ignores the light the page puts
+        on the desk. 204 always (a lost update just means one stale frame).
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(length, 20000)) or b"{}")
+            balls = body.get("balls", [])
+            boxes = body.get("boxes", [])
+        except (ValueError, AttributeError):
+            balls, boxes = [], []
+        hands = self.server.hands
+        if hands is not None and hasattr(hands, "set_drawn"):
+            hands.set_drawn(balls, boxes)
+        self.send_response(204)
         self.end_headers()
 
     def start_recording(self):
@@ -458,8 +520,12 @@ class JarvisHandler(SimpleHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
 
-            # A new tab needs to know the Arduino state straight away.
+            # A new tab needs to know the Arduino state straight away - and
+            # the camera's, which says whether to project the desk marks.
             self.write_event(self.server.status_event())
+            hands = self.server.hands
+            if hands is not None and hasattr(hands, "status_event"):
+                self.write_event(hands.status_event())
 
             while True:
                 try:
@@ -528,6 +594,10 @@ def build_parser():
                         help="turn the hand sensor off (buttons and screens only)")
     parser.add_argument("--desk", action="store_true",
                         help=argparse.SUPPRESS)  # old spelling; the camera is on by default now
+    parser.add_argument("--moving-camera", action="store_true",
+                        help="the camera moves (on the arm): find the projection in every "
+                             "frame from marks the Desk screen projects, instead of "
+                             "calibration.json (see bridge/desk_marks.py)")
     parser.add_argument("--smoothing", type=float, default=0.35, metavar="W",
                         help="hand dot steadiness: 0.05 very smooth, 1.0 none "
                              "(default 0.35)")
@@ -629,7 +699,8 @@ def main(argv=None):
         else:
             hands = tracker_module.HandTracker(
                 broadcaster, camera_index=camera_index,
-                smoothing=args.smoothing, verbose=args.verbose)
+                smoothing=args.smoothing, verbose=args.verbose,
+                moving_camera=args.moving_camera)
             hands.start()
 
     try:
@@ -644,7 +715,8 @@ def main(argv=None):
 
     if not args.no_browser:
         if args.no_cast:
-            threading.Timer(0.5, webbrowser.open, [url]).start()
+            # On the laptop, so the page shows the card of keyboard controls.
+            threading.Timer(0.5, webbrowser.open, [url + "/?laptop"]).start()
         else:
             # Casting waits on Windows and on the dongle, so it goes on its own
             # thread - the page has to be served while the cast is still being

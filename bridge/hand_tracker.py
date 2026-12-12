@@ -66,6 +66,15 @@ try:
 except ImportError:  # pragma: no cover
     object_tracker = None
 
+# Names for objects (objects.json). Pure Python, so it is always there.
+from bridge import object_names
+
+# A camera that moves (on the arm): finding the projection in every frame.
+try:
+    from bridge import desk_marks
+except ImportError:  # pragma: no cover
+    desk_marks = None
+
 
 # ---------------------------------------------------------------- settings --
 
@@ -139,6 +148,14 @@ RECORD_EVERY_N_FRAMES = 2
 RECORD_QUALITY = 95
 RECORDINGS_DIR = Path(__file__).resolve().parent.parent / "recordings"
 
+# Moving camera: each frame is straightened onto the desk at this width (the
+# height follows the projection's shape), and the objects are found there.
+STRAIGHT_WIDTH = 640
+# Around everything the page projects on Desk - object outlines, balls - the
+# straightened picture is ignored: that light on the desk is not an object.
+# In desk heights, on top of the thing's own size.
+DRAWN_MARGIN = 0.016
+
 
 # --------------------------------------------------------------- the model --
 
@@ -169,7 +186,8 @@ class HandTracker:
     """
 
     def __init__(self, broadcaster, camera_index=camera.DEFAULT_CAMERA, calibration_path=None,
-                 smoothing=0.35, verbose=False):
+                 smoothing=0.35, verbose=False, names_path=object_names.DEFAULT_NAMES_PATH,
+                 moving_camera=False):
         self.broadcaster = broadcaster
         self.camera_index = camera_index
         self.calibration_path = calibration_path or desk_geometry.DEFAULT_CALIBRATION_PATH
@@ -199,6 +217,26 @@ class HandTracker:
         self._frame_count = 0
         self._last_tracked = []         # the objects from the last frame
 
+        # Object names. name_object() is called from a web server thread and
+        # only leaves a request here; the camera thread carries it out, since
+        # it is the one that knows what each object looks like. objects.json
+        # is read the first time the object sensor runs.
+        self._names_path = names_path
+        self._names = None
+        self._name_requests = []
+        self._name_lock = threading.Lock()
+        self._desk_pixels = None        # the desk's area in camera pixels
+
+        # Moving camera (--moving-camera): no calibration.json; the Desk
+        # screen projects marks and every frame is calibrated from them.
+        self.moving = bool(moving_camera)
+        self._aspect = desk_marks.DEFAULT_ASPECT if desk_marks else 16 / 9
+        self._marks = desk_marks.MarkTracker(self._aspect) if (self.moving and desk_marks) else None
+        self._marks_found = None        # last thing told to the page
+        self._straight = None           # the last straightened frame, for the camera view
+        self._drawn = []                # balls on the page: [(x, y, r), ...] desk coordinates
+        self._drawn_boxes = []          # boxes on the page (the toast): [(x0, y0, x1, y1), ...]
+
         # The camera view. want_view() and latest_view() are called from web
         # server threads; _update_view() from the camera thread.
         self._view_mode = "camera"
@@ -225,8 +263,46 @@ class HandTracker:
         self._stop.set()
 
     def status_event(self):
-        return {"type": "hand_status", "connected": self.connected,
-                "detail": self.detail}
+        event = {"type": "hand_status", "connected": self.connected,
+                 "detail": self.detail}
+        if self.moving:
+            event["marks"] = True       # the page should project the desk marks
+        return event
+
+    def set_aspect(self, aspect):
+        """The projection's width / height, from the page. Any thread."""
+        try:
+            aspect = float(aspect)
+        except (TypeError, ValueError):
+            return
+        if 0.5 < aspect < 4 and abs(aspect - self._aspect) > 1e-3:
+            self._aspect = aspect
+            if self._marks is not None:
+                self._marks.set_aspect(aspect)
+            self._detector = None       # straightened frames change shape
+
+    def set_drawn(self, balls, boxes=()):
+        """What the page is drawing that the camera will see (moving camera).
+
+        `balls` is [[x, y, r], ...] in desk coordinates, r in desk heights;
+        `boxes` is [[x0, y0, x1, y1], ...] (the toast). Any thread: the lists
+        are swapped in whole.
+        """
+        clean, rects = [], []
+        for ball in balls or []:
+            try:
+                x, y, r = (float(v) for v in ball[:3])
+            except (TypeError, ValueError):
+                continue
+            clean.append((x, y, r))
+        for box in boxes or []:
+            try:
+                x0, y0, x1, y1 = (float(v) for v in box[:4])
+            except (TypeError, ValueError):
+                continue
+            rects.append((x0, y0, x1, y1))
+        self._drawn = clean[:50]
+        self._drawn_boxes = rects[:10]
 
     def set_objects(self, on):
         """Turn the object sensor on or off. Safe to call from any thread.
@@ -237,6 +313,15 @@ class HandTracker:
         if on:
             self._recapture_at = time.perf_counter() + OBJECT_SETTLE_SECONDS
         self._objects_wanted = bool(on)
+
+    def name_object(self, obj_id, name):
+        """Name object number `obj_id` (an empty name forgets it).
+
+        Safe to call from any thread. It happens on the next camera frame,
+        and the page hears back with a {"type": "named", ...} event.
+        """
+        with self._name_lock:
+            self._name_requests.append((obj_id, name))
 
     # ---- turning one frame into one message ----
 
@@ -326,13 +411,17 @@ class HandTracker:
         if model_is_missing():
             return self._fail(model_help())
 
-        try:
-            self._matrix, _ = desk_geometry.load_calibration(path=self.calibration_path)
-        except FileNotFoundError:
-            return self._fail("The desk is not calibrated yet. "
-                              "Run: python bridge/calibrate_desk.py")
-        except ValueError as err:
-            return self._fail(str(err))
+        if self.moving:
+            # Calibrated from the projected marks, frame by frame.
+            self._matrix = None
+        else:
+            try:
+                self._matrix, _ = desk_geometry.load_calibration(path=self.calibration_path)
+            except FileNotFoundError:
+                return self._fail("The desk is not calibrated yet. "
+                                  "Run: python bridge/calibrate_desk.py")
+            except ValueError as err:
+                return self._fail(str(err))
 
         try:
             capture, width, height = _open_camera(self.camera_index)
@@ -369,6 +458,9 @@ class HandTracker:
             if not ok:
                 time.sleep(0.05)
                 continue
+
+            if self._marks is not None:
+                self._find_marks(frame, time.perf_counter())
 
             # MediaPipe wants RGB; OpenCV hands out BGR.
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -417,6 +509,91 @@ class HandTracker:
                 self._publish(None)
 
 
+    # ---- a moving camera ----
+
+    def _find_marks(self, frame, now):
+        """Calibrate this frame from the projected marks (moving camera)."""
+        self._matrix = self._marks.update(frame, now)
+        found = self._matrix is not None
+        if found != self._marks_found:
+            self._marks_found = found
+            self.broadcaster.send({"type": "marks", "found": found})
+
+    def _straighten(self, frame, hand_landmarks, width, height):
+        """The camera frame, warped onto the desk: (picture, valid, hands, matrix).
+
+        The picture is the projection seen from straight above, STRAIGHT_WIDTH
+        wide. `valid` is white where the camera actually saw the desk. Hands
+        come back in the straightened picture's pixels. `matrix` turns those
+        pixels into desk coordinates (just a scale).
+        """
+        out_w = STRAIGHT_WIDTH
+        out_h = max(1, int(round(STRAIGHT_WIDTH / self._aspect)))
+        to_pixels = np.array([[out_w, 0, 0], [0, out_h, 0], [0, 0, 1]], dtype=float)
+        warp = to_pixels @ np.asarray(self._matrix, dtype=float)
+
+        picture = cv2.warpPerspective(frame, warp, (out_w, out_h), flags=cv2.INTER_LINEAR)
+        valid = cv2.warpPerspective(np.full((height, width), 255, np.uint8), warp,
+                                    (out_w, out_h), flags=cv2.INTER_NEAREST)
+
+        hands = []
+        for hand in hand_landmarks:
+            points = []
+            for mark in hand:
+                px, py, w = warp @ np.array([mark.x * width, mark.y * height, 1.0])
+                if abs(w) > 1e-9:
+                    points.append((px / w, py / w))
+            hands.append(points)
+
+        desk_from_pixels = np.array([[1 / out_w, 0, 0], [0, 1 / out_h, 0], [0, 0, 1]])
+        return picture, valid, hands, desk_from_pixels
+
+    def _drawn_mask(self, size):
+        """White where the page projects something: round object outlines, balls.
+
+        Those are light on the desk, not objects. Only the ring OUTSIDE each
+        object is masked, never the object itself, so an outline cannot eat
+        into the object it is drawn round.
+        """
+        out_w, out_h = size
+        mask = np.zeros((out_h, out_w), np.uint8)
+        margin = max(2, int(round(DRAWN_MARGIN * out_h)))
+        brush = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1,) * 2)
+
+        last = self._last_objects["objects"] if self._last_objects else []
+        insides = np.zeros_like(mask)
+        for item in last:
+            outline = np.int32([[x * out_w, y * out_h] for x, y in item.get("outline", [])])
+            if len(outline) < 3:
+                continue
+            cv2.fillPoly(insides, [outline], 255)
+            # The name or number, drawn up and to the right of the middle.
+            cx, cy = int(item["x"] * out_w), int(item["y"] * out_h)
+            cv2.rectangle(mask, (cx, cy - int(0.06 * out_h)),
+                          (cx + int(0.3 * out_h), cy + margin), 255, -1)
+        if last:
+            # The outline is drawn ON the edge, so its light spills outward
+            # into a ring. The objects' insides are never masked - the label
+            # included - or the mask would eat into the very object it is for.
+            mask = cv2.bitwise_or(mask, cv2.dilate(insides, brush))
+            mask = cv2.subtract(mask, insides)
+
+        # The desk marks themselves: small, very bright, and never quite the
+        # same from one camera angle to the next.
+        for name, (x, y) in desk_marks.layout(self._aspect).items():
+            radius = desk_marks.DOT_RADIUS if len(name) == 2 else desk_marks.SATELLITE_RADIUS
+            cv2.circle(mask, (int(x * out_w), int(y * out_h)),
+                       int(round(1.6 * radius * out_h)) + margin, 255, -1)
+
+        for x, y, r in self._drawn:
+            # A ball's glow reaches twice its radius.
+            cv2.circle(mask, (int(x * out_w), int(y * out_h)),
+                       int(round(2 * r * out_h)) + margin, 255, -1)
+        for x0, y0, x1, y1 in self._drawn_boxes:
+            cv2.rectangle(mask, (int(x0 * out_w) - margin, int(y0 * out_h) - margin),
+                          (int(x1 * out_w) + margin, int(y1 * out_h) + margin), 255, -1)
+        return mask
+
     # ---- the object sensor ----
 
     def _track_objects(self, frame, hand_landmarks, width, height, now=None):
@@ -440,7 +617,20 @@ class HandTracker:
             self._set_objects_state("unavailable")
             return
 
-        if self._detector is None:
+        valid = None
+        if self.moving:
+            if self._matrix is None:
+                # No marks in view: nothing to straighten the picture with.
+                self._set_objects_state("no_marks")
+                return
+            frame, valid, hands_px, desk_matrix = self._straighten(
+                frame, hand_landmarks, width, height)
+            drawn = self._drawn_mask((frame.shape[1], frame.shape[0]))
+            self._straight = frame
+            width, height = frame.shape[1], frame.shape[0]
+            if self._detector is None or self._detector.frame_size != (width, height):
+                self._detector = object_tracker.ObjectDetector((width, height), desk_matrix)
+        elif self._detector is None:
             self._detector = object_tracker.ObjectDetector((width, height), self._matrix)
 
         # Read once: set_objects() may change it from the server's thread.
@@ -453,9 +643,13 @@ class HandTracker:
             self._detector.recapture()
             self._send_objects({"type": "objects", "objects": []}, now)
 
-        hands = [[(mark.x * width, mark.y * height) for mark in hand]
-                 for hand in hand_landmarks]
-        objects = self._detector.process(frame, hands, now)
+        if self.moving:
+            hands = hands_px
+        else:
+            hands = [[(mark.x * width, mark.y * height) for mark in hand]
+                     for hand in hand_landmarks]
+        objects = self._detector.process(frame, hands, now, valid=valid,
+                                         ignore=drawn if self.moving else None)
         self._last_tracked = objects
 
         if not self._detector.ready:
@@ -466,7 +660,56 @@ class HandTracker:
 
         self._set_objects_state("tracking")
         size = self._detector.frame_size
-        self._publish_objects(object_tracker.objects_event(objects, size, self._matrix), now)
+        names = self._label_objects(objects, size)
+        self._publish_objects(
+            object_tracker.objects_event(objects, size, self._detector.matrix, names), now)
+
+    def _label_objects(self, objects, frame_size):
+        """Carry out any naming requests, then {object number: name}."""
+        if self._names is None:
+            self._names = object_names.NameBook(self._names_path)
+            if self._names.problem:
+                print(self._names.problem)
+
+        looks = {obj.id: object_names.Looks(obj.id, obj.area / self._desk_area(frame_size),
+                                            obj.colour)
+                 for obj in objects}
+
+        with self._name_lock:
+            requests, self._name_requests = self._name_requests, []
+        for obj_id, name in requests:
+            if obj_id in looks:
+                saved = self._names.name(looks[obj_id], name)
+                self.broadcaster.send({"type": "named", "id": obj_id, "name": saved, "ok": True})
+            else:
+                self.broadcaster.send({"type": "named", "id": obj_id, "name": name, "ok": False})
+
+        return self._names.label(list(looks.values()))
+
+    def _desk_area(self, frame_size):
+        """The desk's area in camera pixels: the projection's four corners,
+        as the camera sees them. Without calibration, the whole picture."""
+        if self.moving:
+            # Straightened frames: the picture IS the desk.
+            return float(frame_size[0] * frame_size[1])
+        if self._desk_pixels is None:
+            width, height = frame_size
+            area = float(width * height)
+            if self._matrix is not None:
+                try:
+                    back = np.linalg.inv(np.asarray(self._matrix, dtype=float))
+                    corners = []
+                    for x, y in desk_geometry.DESK_CORNERS:
+                        px, py, w = back @ np.array([x, y, 1.0])
+                        corners.append((px / w, py / w))
+                    shoelace = sum(corners[i][0] * corners[i - 1][1] - corners[i - 1][0] * corners[i][1]
+                                   for i in range(4))
+                    if abs(shoelace) > 1:
+                        area = abs(shoelace) / 2
+                except (np.linalg.LinAlgError, ZeroDivisionError):
+                    pass
+            self._desk_pixels = area
+        return self._desk_pixels
 
     # ---- the camera view ----
 
@@ -503,9 +746,16 @@ class HandTracker:
         hands = [[(mark.x * width, mark.y * height) for mark in hand]
                  for hand in hand_landmarks]
         detector = self._detector if self._objects_wanted else None
-        picture = object_tracker.debug_picture(
-            frame, detector, self._last_tracked, hands, self._view_mode,
-            object_tracker._desk_outline(self._matrix), self._objects_state)
+        if self._view_mode != "mask":
+            # A dark room and a nearly black Desk screen make a nearly black
+            # picture. Brighten it - for looking at only; the sensors never see this.
+            frame = brighten_for_view(frame)
+        if self.moving:
+            picture = self._moving_view(frame, hands, detector)
+        else:
+            picture = object_tracker.debug_picture(
+                frame, detector, self._last_tracked, hands, self._view_mode,
+                object_tracker._desk_outline(self._matrix), self._objects_state)
 
         ok, jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, VIEW_QUALITY])
         if not ok:
@@ -514,6 +764,34 @@ class HandTracker:
             self._view_jpeg = jpeg.tobytes()
             self._view_count += 1
             self._view_ready.notify_all()
+
+    def _moving_view(self, frame, hands, detector):
+        """Moving camera: the camera with the marks it found. Once the marks
+        are found and Desk is open, the straightened desk with the objects
+        goes beside it. Until then it is just the camera, full size, so you
+        can see where it is pointing."""
+        left = desk_marks.draw_marks(frame, self._marks)
+        for points in hands:
+            if len(points) >= 3:
+                hull = cv2.convexHull(np.array(points, dtype=np.int32))
+                cv2.polylines(left, [hull], True, (0, 140, 255), 2)
+
+        if self._marks.lost or self._straight is None or detector is None:
+            hint = ("Point the camera so all four corner dots are in view" if self._marks.lost
+                    else "Open the Desk screen to see the objects")
+            height = left.shape[0]
+            cv2.rectangle(left, (0, height - 30), (left.shape[1], height), (0, 0, 0), -1)
+            cv2.putText(left, hint, (8, height - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                        (255, 255, 255), 1)
+            return left
+
+        height = left.shape[0]
+        right = object_tracker.debug_picture(
+            brighten_for_view(self._straight) if self._view_mode != "mask" else self._straight,
+            detector, self._last_tracked, [], self._view_mode, None, self._objects_state)
+        scale = height / right.shape[0]
+        right = cv2.resize(right, (int(right.shape[1] * scale), height))
+        return np.hstack([left, right])
 
     # ---- recording a clip ----
 
@@ -559,6 +837,11 @@ class HandTracker:
             "hands": [[[round(mark.x * width, 2), round(mark.y * height, 2)] for mark in hand]
                       for hand in hand_landmarks],
         })
+        if self.moving:
+            # Where the marks put the desk in this frame, so a replay can
+            # straighten it the same way (None: marks lost).
+            self._record_frames[-1]["desk_matrix"] = (
+                np.asarray(self._matrix).round(8).tolist() if self._matrix is not None else None)
 
     def _save_background(self, folder):
         """The object sensor's empty-desk photo, exactly, for replaying."""
@@ -566,10 +849,13 @@ class HandTracker:
         if detector is None or not detector.ready:
             return
         model = detector.background
+        extra = {}
+        if detector.known is not None:
+            extra["known"] = detector.known
         np.savez_compressed(str(folder / "empty_desk.npz"),
                             background=model._background, sharp=model._sharp,
                             work_size=np.array(detector.work_size),
-                            frame_size=np.array(detector.frame_size))
+                            frame_size=np.array(detector.frame_size), **extra)
 
     def _finish_recording(self, folder):
         import json
@@ -577,6 +863,14 @@ class HandTracker:
                 "objects_state": self._objects_state,
                 "calibrated": self._matrix is not None,
                 "matrix": None if self._matrix is None else np.asarray(self._matrix).tolist()}
+        if self.moving:
+            # The frames are the raw camera; each carries its own desk_matrix,
+            # and the empty-desk photo is of the straightened desk.
+            info["moving_camera"] = True
+            info["aspect"] = self._aspect
+            info["drawn_free"] = True     # the page's drawings were masked live, not saved
+            if self._detector is not None:
+                info["matrix"] = np.asarray(self._detector.matrix).tolist()
         (folder / "clip.json").write_text(json.dumps(info, indent=1))
         self.broadcaster.send({"type": "recording", "state": "saved",
                                "folder": _shown_path(folder),
@@ -587,6 +881,7 @@ class HandTracker:
         """Tell the page what the object sensor is doing, when that changes.
 
         off          the Desk screen is not showing
+        no_marks     moving camera: the projected marks are not in view
         capturing    photographing the empty desk - keep it clear
         tracking     looking for objects
         flooded      the whole picture changed (lights, a knock): start again
@@ -603,8 +898,12 @@ class HandTracker:
             before = {item["id"]: item for item in last["objects"]}
             after = {item["id"]: item for item in event["objects"]}
 
+            # A name given or taken away: send it straight away.
+            renamed = any(after[n].get("name") != before[n].get("name")
+                          for n in after if n in before)
+
             # The same objects: only send if one moved, and not too often.
-            if before.keys() == after.keys():
+            if before.keys() == after.keys() and not renamed:
                 if now - self._last_objects_at < OBJECT_SEND_SECONDS:
                     return
                 moved = any(
@@ -627,6 +926,19 @@ class HandTracker:
         self.broadcaster.send(event)
         self._last_objects = event
         self._last_objects_at = now
+
+
+def brighten_for_view(picture):
+    """A dark camera picture made easy to look at: the brightest bits (bar the
+    very brightest, like the projected dots) are stretched up to near white.
+    Only for the camera view - never for the sensors."""
+    if cv2 is None:
+        return picture
+    bright = float(np.percentile(picture[::4, ::4], 98))
+    if bright >= 200 or bright <= 0:
+        return picture
+    gain = min(200.0 / bright, 6.0)
+    return cv2.convertScaleAbs(picture, alpha=gain, beta=0)
 
 
 def _shown_path(folder):

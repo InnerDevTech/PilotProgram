@@ -22,9 +22,9 @@ Run it on its own, camera only - no bridge, no projector:
 It photographs the empty desk when it starts, so start it with the desk clear.
 Press c in the preview window to photograph the empty desk again.
 
-It is NOT wired into the bridge yet. That is the next step, once the outlines
-are right in the preview: the bridge will hand each frame to ObjectDetector
-and send objects_event() to the page, the same way the hand dot travels.
+The bridge runs it inside the hand tracker's camera loop (hand_tracker.py),
+only while the page shows the Desk screen, and sends objects_event() to the
+page the same way the hand dot travels. Names come from object_names.py.
 """
 
 import argparse
@@ -460,7 +460,7 @@ def arm_strip(mask, points, width=ARM_WIDTH):
 
 
 def find_blobs(mask, min_area=MIN_AREA, min_thickness=MIN_THICKNESS, frame=None,
-               rejects=None):
+               rejects=None, rim=None):
     """Every blob in the mask that could be an object.
 
     Two kinds are thrown away: blobs that are too small, and blobs that touch
@@ -492,6 +492,12 @@ def find_blobs(mask, min_area=MIN_AREA, min_thickness=MIN_THICKNESS, frame=None,
         if x <= 0 or y <= 0 or x + w >= width or y + h >= height:
             reject("touches the edge")
             continue
+
+        if rim is not None:
+            points = contour.reshape(-1, 2)
+            if rim[points[:, 1], points[:, 0]].any():
+                reject("out of view")
+                continue
 
         if 2 * area / max(cv2.arcLength(contour, True), 1) < min_thickness:
             reject("too thin")
@@ -865,6 +871,12 @@ class ObjectDetector:
         self.changed_fraction = 0.0
         self.flooded = False
         self._hand_was = None           # (x, y, time) of the hand last frame
+        # A moving camera (desk_marks.py): the frame is the camera picture
+        # straightened onto the desk, and only part of the desk may be in
+        # view. `known` is where the empty-desk photo saw the desk (working
+        # size); None means everywhere.
+        self.known = None
+        self._capture_seen = None
 
     @property
     def ready(self):
@@ -875,11 +887,21 @@ class ObjectDetector:
         self.background.start_capture()
         self.tracker.reset()
         self.flooded = False
+        self.known = None
+        self._capture_seen = None
 
-    def process(self, frame, hands=(), now=None):
+    def process(self, frame, hands=(), now=None, valid=None, ignore=None):
         """One frame in, the confirmed objects out.
 
         `hands` is a list of hands, each a list of (x, y) camera pixels.
+        `valid` (moving camera only) is a mask the size of `frame`, white
+        where the camera can see the desk this frame. Everywhere else is
+        treated as "no change", and an object cut off by the edge of the view
+        is left until it is wholly in sight.
+        `ignore` (moving camera only) is white where the page itself is
+        projecting something - the ring round each outline, the balls. Those
+        pixels never count as changed, but unlike `valid` an object next to
+        them is not "out of view".
         """
         if now is None:
             now = time.perf_counter()
@@ -890,27 +912,61 @@ class ObjectDetector:
             frame = cv2.resize(frame, self.work_size, interpolation=cv2.INTER_AREA)
             hands = [[(x * self.shrink, y * self.shrink) for x, y in hand]
                      for hand in hands]
+            if valid is not None:
+                valid = cv2.resize(valid, self.work_size, interpolation=cv2.INTER_NEAREST)
+            if ignore is not None:
+                ignore = cv2.resize(ignore, self.work_size, interpolation=cv2.INTER_NEAREST)
 
         if self.background.capturing:
-            self.background.feed(frame)
+            if ignore is not None and valid is not None:
+                # What is projected while photographing the empty desk is not desk.
+                valid = cv2.bitwise_and(valid, cv2.bitwise_not(ignore))
+            if valid is not None:
+                self._capture_seen = valid.copy() if self._capture_seen is None \
+                    else cv2.bitwise_and(self._capture_seen, valid)
+            if self.background.feed(frame) and self._capture_seen is not None:
+                self.known = cv2.erode(self._capture_seen, np.ones((5, 5), np.uint8))
             return []
         if not self.background.ready:
             return []
 
+        seen = None
+        if valid is not None:
+            seen = valid if self.known is None else cv2.bitwise_and(valid, self.known)
+            seen = cv2.erode(seen, np.ones((3, 3), np.uint8))
+            # Fill what the camera cannot see with the empty desk itself, so
+            # it never counts as changed - and does not throw off the
+            # exposure and grain corrections either.
+            frame = frame.copy()
+            empty = np.clip(self.background._background, 0, 255).astype(np.uint8)
+            frame[seen == 0] = empty[seen == 0]
+            if ignore is not None:
+                frame[ignore > 0] = empty[ignore > 0]
+
         mask = clean_mask(self.background.changed(frame), self.work_scale)
+        if seen is not None:
+            mask[seen == 0] = 0
+        if ignore is not None:
+            mask[ignore > 0] = 0
         hand_area = hand_mask(frame.shape, hands, self.hand_padding)
         mask[hand_area > 0] = 0
         self.mask = mask
         self.hand_area = hand_area
 
-        self.changed_fraction = cv2.countNonZero(mask) / mask.size
+        area = mask.size if seen is None else max(cv2.countNonZero(seen), 1)
+        self.changed_fraction = cv2.countNonZero(mask) / area
         self.flooded = self.changed_fraction > FLOOD_FRACTION
         self.rejects = []
         if self.flooded:
             return []
 
         rejects = []
-        found = find_blobs(mask, self.min_area, self.min_thickness, frame, rejects)
+        rim = None
+        if seen is not None:
+            # A band just inside the edge of what is in view: a blob touching
+            # it is only partly in sight, like a blob touching the picture's edge.
+            rim = cv2.subtract(seen, cv2.erode(seen, np.ones((5, 5), np.uint8)))
+        found = find_blobs(mask, self.min_area, self.min_thickness, frame, rejects, rim=rim)
         grow = 1.0 / self.shrink
         self.rejects = [(outline * grow, reason) for outline, reason in rejects]
 
@@ -958,6 +1014,10 @@ class ObjectDetector:
         brush = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_odd(15 * self.work_scale),) * 2)
         busy = cv2.bitwise_or(cv2.dilate(mask, brush), hand_area)
         allowed = cv2.bitwise_and(cv2.bitwise_not(busy), self.background.steady)
+        if seen is not None:
+            allowed = cv2.bitwise_and(allowed, seen)
+        if ignore is not None:
+            allowed = cv2.bitwise_and(allowed, cv2.bitwise_not(ignore))
         self.background.learn(frame, allowed)
 
         return objects
@@ -1002,12 +1062,15 @@ class ObjectDetector:
 
 # ------------------------------------------------------- what the page gets --
 
-def objects_event(objects, frame_size, matrix=None):
+def objects_event(objects, frame_size, matrix=None, names=None):
     """The message for the browser: every object, in desk coordinates.
 
         {"type": "objects", "objects": [
             {"id": 1, "x": 0.42, "y": 0.61, "vx": 0.3, "vy": 0.0,
-             "outline": [[0.40, 0.58], ...]}]}
+             "name": "Mug", "outline": [[0.40, 0.58], ...]}]}
+
+    `names` is {object number: name} from object_names.NameBook; an object
+    with no name gets "name": null, and the page draws it amber.
 
     vx and vy are how fast it is moving, in desk widths and heights a second
     (0 when still), so the page can keep the outline moving between updates.
@@ -1042,6 +1105,7 @@ def objects_event(objects, frame_size, matrix=None):
 
         listed.append({"id": obj.id, "x": round(x, 4), "y": round(y, 4),
                        "vx": round(vx, 4), "vy": round(vy, 4),
+                       "name": (names or {}).get(obj.id),
                        "outline": outline})
 
     return {"type": "objects", "objects": listed}

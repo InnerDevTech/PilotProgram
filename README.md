@@ -194,6 +194,8 @@ Run them after any change to `web/physics.js`.
 | `v` | Open or close the camera view: what the webcam sees and what the object sensor made of it |
 | `m` | In the camera view: switch between the camera picture and the mask |
 | `r` | In the camera view: record 8 seconds of camera frames to `recordings/`, for tuning |
+| Click | On Desk: click an object to name it |
+| `?` | Show or hide a card listing these keys. It shows by itself when the bridge runs with `--no-cast` (laptop testing), and never on the projector unless you press it |
 
 ---
 
@@ -367,6 +369,15 @@ screen with a green outline and a number round every object, and the hand dot on
   sluggish there, raise `OBJECT_EVERY_N_FRAMES` in `bridge/hand_tracker.py`.
 - A timer that finishes while Desk is showing jumps to the Timer screen as usual.
 
+- **Naming objects.** Click an object on Desk and type a name; Enter saves, an
+  empty name forgets it, Esc cancels. Named objects are drawn green with their
+  name; objects with no name are amber with their number. Names are saved in
+  `objects.json` (project root) with the object's size and colour, so a mug is
+  still "Mug" after it is picked up and put down, or after a restart. You can
+  edit or delete names in that file by hand. Size is measured against the desk,
+  but only roughly: re-name things after the camera moves a lot. The code is
+  `bridge/object_names.py`.
+
 Why only on Desk: the camera compares the desk with a photo of it, and on the other
 screens the projected clock and timer change every second, which would look like
 objects. Desk keeps the projection still. **With the projector on, this still needs
@@ -537,6 +548,44 @@ object's speed is smoothed over a few frames so camera jitter does not count as
 movement (`VELOCITY_SMOOTHING`, `STILL_SPEED`).
 
 Not done yet: coping with the projection itself changing what the camera sees.
+
+---
+
+## A camera that moves (the arm) — test mode
+
+The camera is going on an arm that can move while the desk is in use, and the
+projector stays put. A calibration clicked once (`calibration.json`) and a
+photo of the empty desk both go stale the moment the camera moves. So there is
+a second way to run the camera:
+
+    python bridge/jarvis_bridge.py --moving-camera
+
+- **The Desk screen projects four white corner dots** inside thin brackets. The
+  top-left dot has one small dot beside it and the top-right has two, so the
+  corners can be told apart from any angle. The top bar and the legend hide on
+  Desk so the dots are clear, and so their changing text is not taken for objects.
+- **Every frame, the bridge finds the dots** (`bridge/desk_marks.py`) and works
+  out a fresh homography, so the hand dot stays right while the camera moves.
+  No `calibration.json` is needed.
+- **Objects are found in a straightened picture**: each frame is warped onto the
+  desk as if seen from straight above, and the background subtraction works
+  there. The empty desk looks the same in that picture wherever the camera is.
+  Parts of the desk out of the camera's view count as "no change", and an object
+  cut off by the edge of the view waits until it is wholly in sight.
+- **What the page projects is ignored**: the dots, the ring round each outline,
+  each label, the balls and the toast (the page sends where its balls are with
+  `POST /drawn`).
+- If the dots go missing (a hand over a corner), the last homography is kept
+  for half a second, then tracking pauses until they are back.
+- The camera view (`v`) shows the camera with the dots it found and the edge of
+  the projection on the left, and the straightened desk with the objects on the right.
+- `r` recordings save each frame's homography, so `bridge/replay_clip.py`
+  replays a moving-camera clip the same way.
+
+Known limits: tall objects lean differently from different angles, so their
+outline smears while the camera moves; the camera has to see all four corner
+dots; and a very fast move blurs the dots. On its own, `python bridge/desk_marks.py --preview`
+shows just the dot finding.
 
 ---
 
