@@ -132,7 +132,7 @@ export const projects: Project[] = [
       'Published by Rusty Crusty Games',
     ],
     tags: ['Roblox', 'Luau', 'Physics'],
-    image: { src: '/images/games/build-a-monster-truck.jpg', alt: 'Build a Monster Truck thumbnail' },
+    image: { src: '/images/games/build-a-monster-truck.jpg', alt: 'Build a Monster Truck: a $1 go-kart next to a $2,483,917 monster truck smashing through blocks' },
     links: [{ label: 'Play on Roblox', href: 'https://www.roblox.com/games/121807425542434/Build-a-Monster-Truck' }],
   },
   {
